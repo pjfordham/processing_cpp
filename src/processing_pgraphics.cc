@@ -1,5 +1,6 @@
 #include "processing_pgraphics.h"
 #include "processing_debug.h"
+#include "processing_style.h"
 #include "mapbox/pixelmatch.hpp"
 #include <cmath>
 #include <stb_image.h>
@@ -44,7 +45,6 @@ public:
 
    bool pixels_current = false;
    bool pixels_to_update = false;
-   int textureMode_ = IMAGE;
 
    gl::framebuffer_t localFrame;
    gl::mainframe_t windowFrame;
@@ -52,7 +52,10 @@ public:
    gl::frame_t frame;
    gl::scene_t scene;
    gl::batch_t_ptr batch;
-
+   std::vector<glm::mat4> batch_transforms;
+   std::vector<gl::texture_t_ptr> batch_textures;
+   bool batch_uses_textures= false, batch_uses_circles = false;
+   
    int ellipse_mode = CENTER;
    int rect_mode = CORNER;
    int image_mode = CORNER;
@@ -61,12 +64,14 @@ public:
    int height = 0;
    float aaFactor;
    int aaMode;
-   
+
    int xTextAlign = LEFT;
    int yTextAlign = TOP;
 
    float xsphere_ures = 30;
    float xsphere_vres = 30;
+
+   flat_style_t default_style;
 
    PShape _shape;
    std::vector<unsigned int> pixels;
@@ -95,6 +100,11 @@ public:
    [[nodiscard]] int getWidth()  const { return width; }
    [[nodiscard]] int getHeight() const { return height; }
    [[nodiscard]] unsigned int *getPixels() { return pixels.data(); }
+
+   PShape createShape() {
+      return mkShape();
+   }
+
    gl::texture_t_ptr getAsTexture() { return localFrame.getColorBufferID(); }
    PImage getAsPImage() { return createImageFromTexture(localFrame.getColorBufferID()); }
 
@@ -106,10 +116,11 @@ public:
       localFrame(width, height, aaMode, aaFactor),
       pixelsFrame(width, height, SSAA, 1),
       windowFrame( width, height ),
-      _shape( createShape() ) {
+      _shape( mkShape() ) {
 
       batch = std::make_shared<gl::batch_t>();
       DEBUG_METHOD();
+
       this->width = width;
       this->height = height;
       this->aaFactor = aaFactor;
@@ -132,7 +143,7 @@ public:
       currentShader = {};
       flatShader = {};
       windowFrame.release_shader();
-      windowFrame = gl::mainframe_t();;
+      windowFrame = gl::mainframe_t();
       localFrame = {};
       pixelsFrame = {};
       scene = {};
@@ -140,24 +151,28 @@ public:
       frame = {};
    }
 
-   PShader &getBestShader(gl::batch_t &batch) {
+   PShader &getBestShader(gl::batch_t &batch, bool uses_textures, bool uses_circles ) {
       // If we're using the default shader and there are no lights, no textures and no circles
       // then use the flat shader for performance.
       return (currentShader == defaultShader && !scene.anyLights() &&
-              !batch.usesTextures() && !batch.usesCircles()) ? flatShader : currentShader;
+              !uses_textures && !uses_circles) ? flatShader : currentShader;
    }
 
    void flush() {
       if ( batch->size() > 0 ) {
-         frame.add( batch, scene, getBestShader(*batch).getShader() );
+         frame.add( batch, std::move(batch_transforms), std::move(batch_textures), scene, getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(), batch_uses_textures, batch_uses_circles );
+         batch_transforms.clear();
+         batch_textures.clear();
+         batch_uses_textures = false;
+         batch_uses_circles = false;
          batch = std::make_shared<gl::batch_t>();
       }
    }
 
-   void directDraw( gl::batch_t_ptr batch, const PMatrix &transform ) {
+   void directDraw( gl::batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, bool uses_textures, bool uses_circles ) {
       flush();
       draw_calls += frame.render( localFrame );
-      draw_calls += gl::renderDirect( localFrame, batch, transform.glm_data(), scene, getBestShader(*batch).getShader() );
+      draw_calls += gl::renderDirect( localFrame, batch, std::move(transforms), std::move(textures), scene, getBestShader(*batch, uses_textures, uses_circles).getShader(), uses_textures, uses_circles );
    }
 
    void drawPImageWithCPU( PImage img, int x, int y ) {
@@ -443,7 +458,7 @@ public:
 
       auto mode = blendMode(BLEND);
       drawTexturedQuad({x,y},{x+twidth,y},{x+twidth,y+theight},{x,y+theight},
-                       text_image, _shape.getFillColor() );
+                       text_image, _shape.getStyle().resolve_style( default_style ).fill_color );
       blendMode(mode);
    }
 
@@ -488,9 +503,9 @@ public:
       d = d / 2;
 
       PShape cube = createShape();
-      cube.beginShape(QUADS);
-      cube.copyStyle( _shape );
+      cube.reserve(66, 24);
       cube.textureMode(NORMAL);
+      cube.beginShape(QUADS);
 
       // Front face
       cube.normal(0.0,  0.0,  1.0);
@@ -556,9 +571,10 @@ public:
 
    PShape createSphere( float radius ) {
       PShape sphere = createShape();
-      sphere.beginShape(TRIANGLES);
-      sphere.copyStyle( _shape );
       sphere.textureMode(NORMAL);
+      sphere.beginShape(TRIANGLES);
+      sphere.reserve( (xsphere_ures + 1) * (xsphere_vres + 1) * 2 + (xsphere_ures * xsphere_vres * 6),
+                      (xsphere_ures + 1) * (xsphere_vres + 1));
 
       float latStep = PI / xsphere_ures;
       float lonStep = 2 * PI / xsphere_vres;
@@ -628,7 +644,7 @@ public:
                         {right,bottom},
                         {left, bottom},
                         gfx.getAsPImage(),
-                        _shape.getTintColor() );
+                        _shape.getStyle().resolve_style( default_style ).texture_tint );
    }
 
    void image(PImage pimage, float left, float top, float right, float bottom, bool flip = false) {
@@ -647,10 +663,10 @@ public:
       }
       if (flip) {
          drawTexturedQuad({left,bottom},{right,bottom},{right,top}, {left,top},
-                       pimage, _shape.getTintColor() );
+                       pimage, _shape.getStyle().resolve_style( default_style ).texture_tint );
       } else {
          drawTexturedQuad({left,top},{right,top},{right,bottom}, {left,bottom},
-                       pimage, _shape.getTintColor() );
+                          pimage, _shape.getStyle().resolve_style( default_style ).texture_tint );
       }
    }
 
@@ -767,20 +783,28 @@ public:
    }
 
    void shape(PShape &pshape) {
-      if( pshape.isCompiled() ) {
-         flush();
-         auto local = pshape.getBatch();
-         if (pshape == _shape) {
-            directDraw( local, PMatrix::Identity() );
-         } else {
-            directDraw( local, _shape.getShapeMatrix() );
-         }
+      // If shape has a parent refuse to draw it!
+      flat_style_t style = _shape.getStyle().resolve_style( default_style );
+      gl::batch_t_ptr local = pshape.getCompiledBatch( style );
+      PMatrix t;
+      if (pshape == _shape) {
+         t = t;
       } else {
-         if (pshape == _shape) {
-            pshape.flatten( batch, PMatrix::Identity(), false );
-         } else {
-            pshape.flatten( batch, _shape.getShapeMatrix(), false );
-         }
+         t = _shape.getShapeMatrix();
+      }
+      if (local) {
+         flush();
+         std::vector<glm::mat4> m;
+         std::vector<gl::texture_t_ptr> textures;
+         bool uses_textures = false, uses_circles = false;
+         m.reserve(65536);
+         textures.reserve(65536);
+         pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
+         directDraw( local, std::move(m), std::move(textures), uses_textures, uses_circles );
+      } else {
+         pshape.flatten_without_subbatches(batch, style, t, batch_transforms,
+                                           batch_textures, batch_uses_textures,
+                                           batch_uses_circles);
       }
       pixels_current = false;
       blitPixels();
@@ -833,7 +857,6 @@ public:
    PShape createBezier(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {
       PShape bezier = createShape();
       bezier.beginShape(POLYGON);
-      bezier.copyStyle( _shape );
       bezier.vertex(x1, y1);
       bezier.bezierVertex(x2, y2, x3, y3, x4, y4);
       bezier.endShape(OPEN);
@@ -856,7 +879,6 @@ public:
       }
       PShape shape = createShape();//( std::move(rect_opt) );
       shape.beginShape(CONVEX_POLYGON);
-      shape.copyStyle( _shape );
       shape.normal(0,0,1);
       shape.vertex(x,y);
       shape.vertex(x+width,y);
@@ -870,7 +892,6 @@ public:
    PShape createQuad( float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4 ) {
       PShape shape = createShape();
       shape.beginShape(POLYGON);
-      shape.copyStyle( _shape );
       shape.vertex(x1, y1);
       shape.vertex(x2, y2);
       shape.vertex(x3, y3);
@@ -882,7 +903,6 @@ public:
    PShape createLine(float x1, float y1, float z1, float x2, float y2, float z2) {
       PShape shape = createShape();
       shape.beginShape(POLYGON);
-      shape.copyStyle( _shape );
       shape.vertex(x1,y1,z1);
       shape.vertex(x2,y2,z2);
       shape.endShape(OPEN);
@@ -892,7 +912,6 @@ public:
    PShape createTriangle( float x1, float y1, float x2, float y2, float x3, float y3 ) {
       PShape shape = createShape();
       shape.beginShape(TRIANGLES);
-      shape.copyStyle( _shape );
       shape.vertex(x1, y1);
       shape.vertex(x2, y2);
       shape.vertex(x3, y3);
@@ -927,20 +946,24 @@ public:
       default:
          abort();
       }
-      if (!_shape.isStroked() && !_shape.isTextureSet()) {
+      flat_style_t style = _shape.getStyle().resolve_style( default_style );
+
+      if (!style.stroke_enabled && !style.texture_enabled) {
          // If there's no stroke and no texture use circle optimization here
-         PShape shape = drawUntexturedFilledEllipse( x, y, width, height, _shape.getFillColor(), PMatrix::Identity() );
+         PShape shape = drawUntexturedFilledEllipse( x, y, width, height, style.fill_color, PMatrix::Identity() );
          return shape;
-      } else if (_shape.isStroked() && _shape.isFilled() &&
-                 _shape.getFillColor() == _shape.getStrokeColor() && !_shape.isTextureSet()) {
-         PShape shape = drawUntexturedFilledEllipse( x, y, width + _shape.getStrokeWeight(), height + _shape.getStrokeWeight(),
-                                                     _shape.getFillColor(), PMatrix::Identity() );
+      } else if (style.stroke_enabled && style.fill_enabled &&
+                 style.stroke_color == style.fill_color &&
+                 !style.texture_enabled) {
+         PShape shape = drawUntexturedFilledEllipse(x, y, width + style.stroke_weight,
+                                                    height + style.stroke_weight,
+                                                    style.fill_color, PMatrix::Identity() );
          return shape;
       } else {
          int NUMBER_OF_VERTICES=32;
          PShape shape = createShape();
+         shape.reserve(NUMBER_OF_VERTICES, NUMBER_OF_VERTICES);
          shape.beginShape(CONVEX_POLYGON);
-         shape.copyStyle( _shape );
          shape.vertex( fast_ellipse_point( {x,y}, 0, width / 2.0F, height /2.0F) );
          for(int i = 1; i < NUMBER_OF_VERTICES-1; ++i) {
             shape.vertex( fast_ellipse_point( {x,y}, i, width / 2.0F, height /2.0F) );
@@ -980,12 +1003,13 @@ public:
          abort();
       }
 
-      if (!_shape.isStroked() && !_shape.isTextureSet()) {
-         // If there's no stroke and no texture use circle optimization here
+      flat_style_t style = _shape.getStyle().resolve_style( default_style );
+
+      if (!style.stroke_enabled && !style.texture_enabled) {
+         // If there's no stroke and no texture use circle optimization
          PShape shape = createShape();
-         shape.copyStyle( _shape );
          shape.circleTexture();
-         shape.tint( shape.getFillColor() );
+         shape.tint(style.fill_color);
          if (fillMode == PIE) {
             // This isn't really a CONVEX_POLYGON but I know
             // it will fill ok with a traingle fan
@@ -1027,7 +1051,6 @@ public:
       } else {
          PShape shape = createShape();
          shape.beginShape(CONVEX_POLYGON);
-         shape.copyStyle( _shape );
          int NUMBER_OF_VERTICES=32;
          if ( fillMode == PIE ) {
             shape.vertex(x,y);
@@ -1044,7 +1067,6 @@ public:
    PShape createPoint(float x, float y) {
       PShape shape = createShape();
       shape.beginShape(POINTS);
-      shape.copyStyle( _shape );
       shape.vertex(x,y);
       shape.endShape();
       return shape;
@@ -1143,6 +1165,10 @@ void PGraphics::filter(int kind) {
 
 void PGraphics::filter(int kind, float param) {
    return impl->filter(kind,param);
+}
+
+PShape PGraphics::createShape() {
+   return impl->createShape();
 }
 
 int PGraphics::getWidth() const {
@@ -1513,7 +1539,7 @@ void PGraphics::tint(float r, float g, float b){
 }
 
 void PGraphics::tint(float r, float a){
-   return impl->_shape.tint(r,a);
+   return impl->_shape.tint(r,r,r,a);
 }
 
 void PGraphics::tint(float r){
@@ -1546,6 +1572,10 @@ void PGraphics::ambient(float r, float g, float b) {
 
 void PGraphics::emissive(float r, float g, float b) {
    return impl->_shape.emissive(r,g,b);
+}
+
+void PGraphics::showNormals(bool x){
+   return impl->_shape.showNormals(x);
 }
 
 void PGraphics::fill(float r, float g, float b, float a){

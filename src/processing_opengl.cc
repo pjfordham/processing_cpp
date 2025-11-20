@@ -1,4 +1,7 @@
 #include <utility>
+#include <ranges>
+#include <concepts>
+#include <algorithm>
 
 #include "glad/glad.h"
 #include <GLFW/glfw3.h>
@@ -25,36 +28,79 @@ namespace gl {
       GLuint vao = 0;
       GLuint indexId = 0;
       GLuint vertexId = 0;
-      GLuint materialId= 0;
    public:
       friend struct fmt::formatter<VAO_t>;
 
+      bool attributes_bound = false;
       std::vector<vertex_t> vertices;
-      std::vector<material_t> materials;
       std::vector<unsigned short> indices;
-      std::vector<texture_t_ptr> textures;
-      std::vector<glm::mat4> transforms;
+      int textures = 0;
+      int transforms = 0;
 
       VAO_t() noexcept;
 
-      VAO_t(const VAO_t& x) noexcept;
+      VAO_t(const VAO_t& x) noexcept = delete;
 
       VAO_t(VAO_t&& x) noexcept;
 
-      VAO_t& operator=(const VAO_t&) = delete;
+      VAO_t& operator=(const VAO_t&) noexcept = delete;
 
       VAO_t& operator=(VAO_t&& other) noexcept;
 
       void bind();
+      void bind_buffers();
       void bind( attribute_t Position, attribute_t Normal, attribute_t Color,
                  attribute_t Coord,    attribute_t TUnit,  attribute_t MIndex,
                  attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess);
-      int hasTexture(texture_t_ptr texture);
-      void loadBuffers() const;
+      void load() const;
       void draw() const;
       void debugPrint() const;
       ~VAO_t();
    };
+
+   static std::vector<range_t> sort_and_merge(std::vector<range_t> ranges) {
+      if (ranges.empty())
+         return {};
+
+      std::sort(ranges.begin(), ranges.end(),
+                [](const range_t& a, const range_t& b) {
+                   return a.vao < b.vao ||
+                      (a.vao == b.vao && a.start < b.start);
+                });
+
+      std::vector<range_t> out;
+      out.reserve(ranges.size());
+
+      range_t cur = ranges[0];
+
+      for (size_t i = 1; i < ranges.size(); ++i) {
+         const auto& r = ranges[i];
+
+         if (r.vao != cur.vao) {
+            out.push_back(cur);
+            cur = r;
+            continue;
+         }
+
+         int cur_end = cur.start + cur.size;  // exclusive
+         int r_end   = r.start + r.size;      // exclusive
+
+         if (r.start <= cur_end) {
+            // overlap or touching
+            int new_end = std::max(cur_end, r_end);
+            cur.size = new_end - cur.start;
+         } else {
+            // gap -> finalize
+            out.push_back(cur);
+            cur = r;
+         }
+      }
+
+      out.push_back(cur);
+
+      return out;
+   }
+
 
    int scene_t::blendMode(int b ) {
       return std::exchange(currentBlendMode,b);
@@ -79,7 +125,7 @@ namespace gl {
       }
    }
 
-   scene_t::scene_t() {}
+   scene_t::scene_t() = default;
 
    void scene_t::setup( const shader_t &shader) {
       LightCount = shader.get_uniform("lightCount");
@@ -237,24 +283,31 @@ namespace gl {
    }
 
    bool scene_t::anyLights() const {
+      // This might be wrong for flatLight?
       return lights.size() != 0;
    }
 
-   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader ) {
-      renderThread.enqueue( [&fb, &shader, batch, transform, scene] () mutable {
+   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
+      batch->reload(); // copy the VAO data in here since we know the ranges that have changed???
+      renderThread.enqueue( [&fb, &shader, batch, transforms = std::move(transforms), textures = std::move(textures), scene, uses_textures, uses_circles] () mutable {
          fb.bind();
-         shader.bind();
-         uniform_t uSampler = shader.get_uniform("texture");
-         uSampler.set( std::vector<int>{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15} );
 
-         scene.setup( shader );
-         batch->setup( shader );
-         shader.set_uniforms();
-         scene.set();
-         batch->bind();
-         batch->draw( transform );
+         shader.bind();
+         shader.set_uniforms(); // Set extra uniforms stuff for shader
+
+         // Optimize for no lights, fast shader, etc.
+         scene.setup( shader ); // Get attribute data from shader and store in scene
+         scene.set(); // Setup scene attributes and uniforms
+
+         batch->setup( shader ); // Get attribute data from shader and store in batch
+         batch->bind(); // Bind each VAO to the shader uniforms and attributes
+         batch->draw( transforms, textures, uses_textures, uses_circles, scene.anyLights() ); // Upload matrices and bind relevant textures to texture units, and issue draw call
       } );
 
+      // So somehwere in here we need to make sure we copy the VAOs before we submit them to the
+      // renderThread in case we update them before the renderThread runs. This can happen inside
+      // a single frame if we draw the same saved batch with different transforms, or use setVertex etc.
+      // to update the actual geometry. Don't need this on other path becuase we are not reusing a batch.
       return static_cast<int>(batch->size());
    }
 
@@ -263,8 +316,8 @@ namespace gl {
       background_ = b;
    }
 
-   void frame_t::add(batch_t_ptr b, scene_t sc, const shader_t &sh) {
-      geometries.emplace_back( b, sc, sh );
+   void frame_t::add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles) {
+      geometries.emplace_back(b, std::move(transforms), std::move(textures), sc, sh, uses_textures, uses_circles);
    }
 
    void frame_t::clear() {
@@ -296,7 +349,7 @@ namespace gl {
             g.scene.set();
             g.batch->bind();
             g.batch->_load();
-            g.batch->draw();
+            g.batch->draw( g.transforms, g.textures, g.uses_textures, g.uses_circles, g.scene.anyLights() );
             g.batch->clear();
          }
       });
@@ -310,6 +363,14 @@ namespace gl {
       c = false;
       return draw_calls;
    }
+
+   batch_t::batch_t() noexcept = default;
+
+   batch_t::~batch_t() = default;
+
+   batch_t::batch_t(batch_t&& x) noexcept = default;
+
+   batch_t& batch_t::operator=(batch_t&& other) noexcept = default;
 
    void batch_t::setup( const shader_t &shader ) {
       Position = shader.get_attribute("position");
@@ -327,173 +388,178 @@ namespace gl {
       Shininess = shader.get_attribute("shininess");
    }
 
-   void batch_t::setupTextures(VAO_t_ptr draw) {
-      std::vector<glm::vec2> textureOffsets(16);
-      for ( int i = 0; i < draw->textures.size() ; ++i ) {
-         auto &img = draw->textures[i];
-         if (img != texture_t::circle()) {
-            // Set this here so get_width and get_height don't mess up
-            // previously bound textures.
-            glActiveTexture(GL_TEXTURE0 + i);
-            textureOffsets[i] = glm::vec2(1.0 / img->get_width(), 1.0 / img->get_height());
-            img->bind();
-         }
-      }
-      TexOffset.set(textureOffsets);
-   }
+   void batch_t::reload() {
+      // If we have iterms in list to reupload, reupload them now.
+      if (!vertices_to_reload.empty()) {
+         auto merged = sort_and_merge(std::move(vertices_to_reload));
 
-   void batch_t::draw( const glm::mat4 &transform ) {
-
-      if (enable_debug) {
-         fmt::print("### FLAT GEOMETRY DUMP START ###\n");
-         int i = 0;
-         for (auto &vao : vaos) {
-            fmt::print("\n### GEOMETRY DUMP VAO {}   ###\n",i++);
-            vao->debugPrint();
-         }
-         fmt::print("\n### GEOMETRY DUMP END   ###\n");
-      }
-
-      std::vector<glm::mat4> transforms;
-      std::vector<glm::mat3> normals;
-      transforms.push_back(transform);
-      normals.emplace_back( glm::transpose(glm::inverse(transform)) );
-      Mmatrix.set( transforms );
-      Nmatrix.set( normals );
-
-      for (auto &draw: vaos ) {
-         setupTextures( draw );
-         draw->draw();
+         renderThread.enqueue( [ merged,
+                                 batch = shared_from_this() ]
+            {
+               for (const auto& r : merged) {
+                  // Bind correct VAO
+                  auto &it = batch->vaos[r.vao];
+                  it->bind_buffers();
+                  glBufferSubData(
+                     GL_ARRAY_BUFFER,
+                     r.start * sizeof(vertex_t),
+                     r.size  * sizeof(vertex_t),
+                     it->vertices.data() + r.start
+                     );
+               }
+            });
+         vertices_to_reload.clear();
       }
    }
 
-   void batch_t::vertices(const std::vector<vertex_t> &vertices, const std::vector<material_t> &materials, const std::vector<unsigned short> &indices, const glm::mat4 &transform_, bool flatten_transforms, std::optional<texture_t_ptr> texture_, std::optional<color_t> override ) {
-      DEBUG_METHOD();
-
-      if (texture_ == texture_t::circle()) {
-         uses_circles = true;
+   void batch_t::reserve( int count, bool circle ) {
+      if ( circle ) {
+         // Ensure current VAO has everything we need for this sub_batch
+         const int MaxTextureImageUnits = 15; // keep one spare
+         const int MaxTransformsPerBatch = 16;
+         if ( (vaos.size() == 0) ||
+              (vaos.back()->vertices.size() + count > 65536) ||
+              (vaos.back()->transforms == MaxTransformsPerBatch) ) {
+            vaos.emplace_back(std::make_unique<VAO_t>());
+         }
       } else {
-         if (texture_) {
-            uses_textures = true;
-         } else {
-            texture_ = texture_t::blank();
+         // Ensure current VAO has everything we need for this sub_batch
+         const int MaxTextureImageUnits = 15; // keep one spare
+         const int MaxTransformsPerBatch = 16;
+         if ( (vaos.size() == 0) ||
+              (vaos.back()->vertices.size() + count > 65536) ||
+              (vaos.back()->transforms == MaxTransformsPerBatch) ||
+              (vaos.back()->textures == MaxTextureImageUnits) ) {
+           // TEXTURE SHARING ISN'T WORKING ever batch has 15 textures, every batch should only have 1 for Esfera?
+           // fmt::print("{}", (vaos.size() == 0));
+            // if (vaos.size() != 0) {
+            //    fmt::print(" {} {} {} {}\n",
+            //               (vaos.back()->vertices.size() + count > 65536),
+            //               (vaos.back()->transforms == MaxTransformsPerBatch),
+            //               (vaos.back()->textures == MaxTextureImageUnits), vaos.back()->textures);
+            // } else {
+            //     //fmt::print("\n");
+            // }
+            vaos.emplace_back(std::make_unique<VAO_t>());
          }
       }
+   }
 
-      // Do this better and share somehow with shader and texture unit init
-      // code.
-      // glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &MaxTextureImageUnits);
+   void batch_t::sub_batch_t::drop() {
+      (*_indices).erase( (*_indices).end() - index_count, (*_indices).end());
+      (*_vertices).erase( (*_vertices).end() - vertex_count, (*_vertices).end());
+      if (txID != -1) batch.vaos.back()->textures--;
+      batch.vaos.back()->transforms--;
+      index_count = 0;
+      vertex_count = 0;
+      reservation = 0; // Supresss warning message about wrong reservation.
+   }
 
-      const int MaxTextureImageUnits = 15; // keep one spare
-      const int MaxTransformsPerBatch = 16;
+   batch_t::sub_batch_t::sub_batch_t(batch_t &batch_, int reservation_, bool circle)
+      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0) {
 
-      if (vertices.size() > 65536)
-         abort();
+      // handle circle
+      batch.reserve(reservation, circle);
 
-      glm::mat4 I = glm::identity<glm::mat4>();
-      const glm::mat4 &transform =
-         flatten_transforms ? I : transform_;
-
-      if (vaos.size() == 0 || vaos.back()->vertices.size() + vertices.size() > 65536) {
-         vaos.emplace_back(std::make_shared<VAO_t>());
-         vaos.back()->transforms.push_back( transform );
-         vaos.back()->textures.push_back(texture_.value());
-      }
-      // At this point vaos has a back and that back has a transform and a texture.
-      // It also has enough capacity for these triangles.
-
-      if ( transform != vaos.back()->transforms.back()) {
-         if (vaos.back()->transforms.size() == MaxTransformsPerBatch) {
-            vaos.emplace_back(std::make_shared<VAO_t>());
-            vaos.back()->textures.push_back(texture_.value());
-         }
-         vaos.back()->transforms.push_back(transform);
-      }
-
-      // Try to reused existing textures if they are the same. Hopefully the
-      // search will be minimal cost since N<15 but we could use a hashmap
-      // if need-be. Could apply to transforms too but comparision cost is
-      // much higher.
-      int tunit;
-      if(texture_ == texture_t::circle()) {
-         tunit = -1;
+      if (circle) {
+         txID = -1;
       } else {
-         auto &vec = vaos.back()->textures;
-         auto i = std::find(vec.begin(), vec.end(), texture_.value());
-
-         if ( i == vec.end() ) {
-            if (vec.size() == MaxTextureImageUnits) {
-               vaos.emplace_back(std::make_shared<VAO_t>());
-               vaos.back()->transforms.push_back( transform );
-            }
-            // Old version of vec might have been invalidated.
-            auto &vec = vaos.back()->textures;
-            vec.push_back(texture_.value());
-            tunit = vec.size() - 1;
-         } else {
-            tunit = i - vec.begin();
-         }
+         batch.vaos.back()->textures++;
+         txID = batch.vaos.back()->textures - 1;
       }
 
-      auto &vao = *(vaos.back());
-      int currentM = vao.transforms.size() - 1;
-      int offset = vao.vertices.size();
+      batch.vaos.back()->transforms++;
+      trID = batch.vaos.back()->transforms - 1;
+      vao = (int)batch.vaos.size() - 1;
 
-      for (const auto &v : vertices) {
-         vao.vertices.emplace_back(
-            flatten_transforms ? transform_ * glm::vec4(v.position,1.0) : v.position,
-            v.normal,
-            v.coord,
-            override.value_or(v.fill),
-            tunit,
-            currentM);
-      }
+      auto &cvao = *batch.vaos.back();
+      vertex = (int)cvao.vertices.size();
+      index = (int)cvao.indices.size();
+      _vertices = &(cvao.vertices);
+      _indices = &(cvao.indices);
 
-      for (const auto &m : materials ) {
-         vao.materials.push_back( m );
-      }
+   }
 
-      for (const auto index : indices) {
-         vao.indices.push_back( offset + index );
-      }
+   void batch_t::sub_batch_t::upload() const {
+      renderThread.enqueue( [self = *this, batch = batch.shared_from_this() ] {
+         auto &it = batch->vaos[ self.vao ];
+         it->bind_buffers();
+         glBufferSubData(GL_ARRAY_BUFFER, self.vertex * sizeof(vertex_t),
+                         self.getVertexCount() * sizeof(vertex_t), self.vertices_data());
+         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, self.index * sizeof(unsigned short),
+                         self.getIndexCount() * sizeof(unsigned short), self.indices_data());
+      } );
    }
 
    void VAO_t::debugPrint() const {
-      for (const auto &m : transforms) {
-         fmt::print("{}\n",m);
-      }
       fmt::print("Vertices: {}\n", vertices.size() );
       for ( int i = 0; i < vertices.size(); ++i ) {
-         fmt::print("{:3}: {} {}\n", i, vertices[i], materials[i]);
+         fmt::print("{:3}: {}\n", i, vertices[i]);
       }
       fmt::print("Triangles: {}\n", indices.size() );
       for ( int i = 0; i < indices.size(); i+=3 ) {
          fmt::print("{},{},{} ", indices[i], indices[i+1], indices[i+2]);
       }
-    }
+   }
 
-   void batch_t::draw() {
+   void batch_t::draw(const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
       if (enable_debug) {
          fmt::print("### GEOMETRY DUMP START ###\n");
-         int i = 0;
-         for (auto &vao : vaos) {
-            fmt::print("\n### GEOMETRY DUMP VAO {}   ###\n",i++);
-            vao->debugPrint();
-         }
-         fmt::print("\n### GEOMETRY DUMP END   ###\n");
+       }
+
+      std::size_t i = 0;
+      std::size_t j = 0;
+      int z = 0;
+      int total_transforms = 0;
+      int total_textures = 0;
+      for (auto &vao : vaos) {
+         total_transforms += vao->transforms;
+         total_textures += vao->textures;
+      }
+      if (total_transforms != transforms.size()) {
+         fmt::print(stderr, "Transform count doens't match {} {}\n",
+                    total_transforms, transforms.size());
+         abort();
       }
 
-      for (auto &draw: vaos ) {
-         std::vector<glm::mat3> normals;
-         for ( const auto &transform : draw->transforms ) {
-            normals.emplace_back( glm::transpose(glm::inverse(transform)) );
+      for (auto &vao: vaos ) {
+
+         if (enable_debug) {
+            fmt::print("\n### GEOMETRY DUMP VAO {} ###\n", z++);
+            vao->debugPrint();
          }
 
-         Mmatrix.set( draw->transforms );
-         Nmatrix.set(normals);
+         std::span<const glm::mat4> local_transforms(transforms.data() + i, vao->transforms);
+         std::span<const gl::texture_t_ptr> local_textures(textures.data() + j, vao->textures);
+         i += vao->transforms;
+         j += vao->textures;
 
-         setupTextures( draw );
-         draw->draw();
+         Mmatrix.set( local_transforms );
+
+         if (uses_textures || uses_circles || uses_lights) {
+            // If we're using the full shader?
+            std::vector<glm::mat3> normals;
+            normals.reserve(local_transforms.size());
+            for ( const auto &t : local_transforms ) {
+               normals.emplace_back(glm::transpose(glm::inverse(t)));
+            }
+            Nmatrix.set( normals );
+
+            std::vector<glm::vec2> textureOffsets(16);
+            int k = 0;
+            for (const auto &img : local_textures) {
+               if (img != texture_t::circle()) {
+                  glActiveTexture(GL_TEXTURE0 + k);
+                  textureOffsets[k++] = glm::vec2(1.0 / img->get_width(), 1.0 / img->get_height());
+                  img->_bind();
+               }
+            }
+            TexOffset.set(textureOffsets);
+         }
+         vao->draw();
+      }
+      if (enable_debug) {
+         fmt::print("\n### GEOMETRY DUMP END   ###\n");
       }
    }
 
@@ -502,30 +568,25 @@ namespace gl {
    }
 
    void batch_t::bind() {
-      for (auto &draw: vaos ) {
-         draw->bind( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
+      for (auto &vao: vaos ) {
+         vao->bind( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
       }
    }
 
    void batch_t::_load() {
-         for (auto &draw: vaos ) {
-            draw->loadBuffers();
-         }
+      for (auto &vao: vaos ) {
+         vao->load();
+      }
+   }
+
+   void batch_t::reload(const sub_batch_t &s) {
+      vertices_to_reload.push_back( s.getRange() );
    }
 
    void batch_t::load() {
-      renderThread.enqueue( [&] {
-         _load();
+      renderThread.enqueue( [self = shared_from_this() ] {
+         self->_load();
       } );
-      renderThread.wait_until_nothing_in_flight();
-   }
-
-   bool batch_t::usesCircles() const {
-      return uses_circles;
-   }
-
-   bool batch_t::usesTextures() const {
-      return uses_textures;
    }
 
    void batch_t::clear() {
@@ -539,24 +600,12 @@ namespace gl {
    VAO_t::VAO_t() noexcept {
       DEBUG_METHOD();
       vertices.reserve(65536);
-      materials.reserve(65536);
       indices.reserve(65536);
-      textures.reserve(16);
-      transforms.reserve(16);
       renderThread.enqueue( [&] {
-         // glGenVertexArrays(1, &vao);
+         glGenVertexArrays(1, &vao);
          glGenBuffers(1, &indexId);
          glGenBuffers(1, &vertexId);
-         glGenBuffers(1, &materialId);
       } );
-   }
-   
-   VAO_t::VAO_t(const VAO_t &that) noexcept {
-      DEBUG_METHOD();
-      // Needs to be here for code to compile but should never actually happen becuase only
-      // compiled shapes have VAOs and we never copy them.
-      fmt::print(stderr,"Error tried to copy construct a VAO. This should never happen.");
-      abort();
    }
 
    VAO_t::VAO_t(VAO_t&& x) noexcept : VAO_t() {
@@ -566,13 +615,12 @@ namespace gl {
 
    VAO_t& VAO_t::operator=(VAO_t&& other) noexcept {
       DEBUG_METHOD();
+      abort();
       std::swap(vao, other.vao);
       std::swap(indexId, other.indexId);
       std::swap(vertexId, other.vertexId);
-      std::swap(materialId, other.materialId);
       std::swap(vertices, other.vertices);
       std::swap(indices, other.indices);
-      std::swap(materials, other.materials);
       std::swap(textures, other.textures);
       std::swap(transforms, other.transforms);
       return *this;
@@ -580,9 +628,10 @@ namespace gl {
 
    void VAO_t::bind() {
       DEBUG_METHOD();
-      if (!vao)
-         glGenVertexArrays(1, &vao);
       glBindVertexArray(vao);
+    }
+
+   void VAO_t::bind_buffers() {
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
       glBindBuffer(GL_ARRAY_BUFFER, vertexId);
    }
@@ -591,22 +640,22 @@ namespace gl {
                      attribute_t Coord,  attribute_t TUnit, attribute_t MIndex,
                      attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess) {
       DEBUG_METHOD();
-
       bind();
-      Position.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,position) );
-      Normal.bind_vec3( sizeof(vertex_t),  (void*)offsetof(vertex_t,normal));
-      Coord.bind_vec2( sizeof(vertex_t), (void*)offsetof(vertex_t,coord));
-      Color.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,fill));
-      TUnit.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,tunit));
-      MIndex.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,mindex));
-
-      glBindBuffer(GL_ARRAY_BUFFER, materialId);
-      Ambient.bind_vec4( sizeof(material_t), (void*)offsetof(material_t, ambient) );
-      Specular.bind_vec4( sizeof(material_t), (void*)offsetof(material_t, specular) );
-      Emissive.bind_vec4( sizeof(material_t), (void*)offsetof(material_t, emissive) );
-      Shininess.bind_float( sizeof(material_t), (void*)offsetof(material_t, shininess) );
-
-      glBindVertexArray(0);
+      if (!attributes_bound) {
+         bind_buffers();
+         Position.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,position) );
+         Normal.bind_vec3( sizeof(vertex_t),  (void*)offsetof(vertex_t,normal));
+         Coord.bind_vec2( sizeof(vertex_t), (void*)offsetof(vertex_t,coord));
+         Color.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,fill));
+         TUnit.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,tunit));
+         MIndex.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,mindex));
+         Ambient.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,ambient) );
+         Specular.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,specular) );
+         Emissive.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t, emissive) );
+         Shininess.bind_float(sizeof(vertex_t), (void *)offsetof(vertex_t, shininess));
+         attributes_bound = true;
+         glBindVertexArray(0);
+      }
    }
 
    template <typename T>
@@ -615,10 +664,9 @@ namespace gl {
       glBufferData(target, data.size() * sizeof(T), data.data(), usage);
    }
 
-   void VAO_t::loadBuffers() const {
+   void VAO_t::load() const {
       DEBUG_METHOD();
       loadBufferData(GL_ARRAY_BUFFER, vertexId, vertices, GL_STREAM_DRAW);
-      loadBufferData(GL_ARRAY_BUFFER, materialId, materials, GL_STREAM_DRAW);
       loadBufferData(GL_ELEMENT_ARRAY_BUFFER, indexId, indices, GL_STREAM_DRAW);
    }
 
@@ -631,7 +679,10 @@ namespace gl {
 
    VAO_t::~VAO_t() {
       DEBUG_METHOD();
-      // renderThread.enqueue( [&] {
+      GLuint vao = this->vao;
+      GLuint indexId = this->indexId;
+      GLuint vertexId = this->vertexId;
+      renderThread.enqueue( [vao, indexId, vertexId ] {
          if (vao) {
             glBindVertexArray(vao);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -643,17 +694,7 @@ namespace gl {
             glDeleteBuffers(1, &indexId);
          if (vertexId)
             glDeleteBuffers(1, &vertexId);
-         if (materialId)
-            glDeleteBuffers(1, &materialId);
-      // } );
-   }
-
-   int VAO_t::hasTexture(texture_t_ptr texture) {
-      auto it = std::find(textures.begin(), textures.end(), texture);
-      if (it == textures.end())
-         return -1;
-      else
-         return std::distance(textures.begin(), it) ;
+      } );
    }
 
    attribute_t::attribute_t(GLuint shaderID, const std::string &attribute) {
@@ -755,9 +796,13 @@ namespace gl {
          glUniform4fv(id, value.size(), glm::value_ptr(value[0]) );
    }
 
-   void uniform_t::set(const std::vector<glm::mat4> &value) const {
-      if ( id != -1 )
-         glUniformMatrix4fv(id, value.size(), GL_FALSE, glm::value_ptr(value[0]) );
+   template <std::ranges::contiguous_range R>
+   requires std::same_as<std::ranges::range_value_t<R>, glm::mat4>
+   void uniform_t::set(const R &value) const {
+      if (id != -1 && !std::ranges::empty(value)) {
+         glUniformMatrix4fv(id, std::ranges::size(value), GL_FALSE,
+                            glm::value_ptr(*std::ranges::data(value)));
+      }
    }
 
    void uniform_t::set(const std::vector<glm::mat3> &value) const {
@@ -819,6 +864,6 @@ struct fmt::formatter<gl::VAO_t> {
    auto format(const gl::VAO_t& v, FormatContext& ctx) const {
       return format_to(ctx.out(), "VAO:{:2} VID:{:2} IID:{:2} V{:8} I{:8} Tx{:2} Tr{:2}",
                        v.vao, v.vertexId, v.indexId,
-                       v.vertices.size(), v.indices.size(), v.textures.size(), v.transforms.size());
+                       v.vertices.size(), v.indices.size(), v.textures, v.transforms);
    }
 };

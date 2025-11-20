@@ -4,14 +4,15 @@
 #include "processing_java_compatability.h"
 #include "processing_math.h"
 #include "processing_color.h"
+#include "processing_style.h"
 #include "processing_enum.h"
 #include "processing_pimage.h"
+#include "processing_pmaterial.h"
 
 #include <vector>
 #include <string_view>
 #include <memory>
 
-struct PMaterial;
 class PShapeImpl;
 
 namespace gl {
@@ -19,11 +20,102 @@ namespace gl {
    typedef std::shared_ptr<batch_t> batch_t_ptr;
 }
 
+struct command_t {
+   enum class type_t {
+      NOP,
+      VERTEX,
+      INDEX,
+      CONTOUR,
+      FILL,
+      TINT,
+      NOTINT,
+      STROKE,
+      AMBIENT,
+      SPECULAR,
+      EMISSIVE,
+      SHININESS,
+      NOFILL,
+      NOSTROKE,
+      NORMAL,
+      NONORMAL,
+      STROKE_WEIGHT,
+   } type;
+   float a,b,c,d,e;
+   int f;
+   PImage tex;
+};
+
+template <>
+struct fmt::formatter<command_t::type_t> {
+   // Format the MyClass object
+   template <typename ParseContext>
+   constexpr auto parse(ParseContext& ctx) {
+      return ctx.begin();
+   }
+
+   template <typename FormatContext>
+   auto format(const command_t::type_t& v, FormatContext& ctx) const {
+      switch(v) {
+      case command_t::type_t::NOP:
+         return fmt::format_to(ctx.out(), "NOP");
+      case command_t::type_t::VERTEX:
+         return fmt::format_to(ctx.out(), "VERTEX");
+      case command_t::type_t::INDEX:
+         return fmt::format_to(ctx.out(), "INDEX");
+      case command_t::type_t::CONTOUR:
+         return fmt::format_to(ctx.out(), "CONTOUR");
+      case command_t::type_t::FILL:
+         return fmt::format_to(ctx.out(), "FILL");
+      case command_t::type_t::TINT:
+         return fmt::format_to(ctx.out(), "TINT");
+      case command_t::type_t::NOTINT:
+         return fmt::format_to(ctx.out(), "NOTINT");
+      case command_t::type_t::STROKE:
+         return fmt::format_to(ctx.out(), "STROKE");
+      case command_t::type_t::AMBIENT:
+         return fmt::format_to(ctx.out(), "AMBIENT");
+      case command_t::type_t::SPECULAR:
+         return fmt::format_to(ctx.out(), "SPECULAR");
+      case command_t::type_t::EMISSIVE:
+         return fmt::format_to(ctx.out(), "EMISSIVE");
+      case command_t::type_t::SHININESS:
+         return fmt::format_to(ctx.out(), "SHININESS");
+      case command_t::type_t::NOFILL:
+         return fmt::format_to(ctx.out(), "NOFILL");
+      case command_t::type_t::NOSTROKE:
+         return fmt::format_to(ctx.out(), "NOSTROKE");
+      case command_t::type_t::NORMAL:
+         return fmt::format_to(ctx.out(), "NORMAL");
+      case command_t::type_t::NONORMAL:
+         return fmt::format_to(ctx.out(), "NONORMAL");
+      case command_t::type_t::STROKE_WEIGHT:
+         return fmt::format_to(ctx.out(), "STROKE_WEIGHT");
+      }
+      abort();
+      return fmt::format_to(ctx.out(), "ABORT");
+   }
+};
+template <>
+
+struct fmt::formatter<command_t> {
+   // Format the MyClass object
+   template <typename ParseContext>
+   constexpr auto parse(ParseContext& ctx) {
+      return ctx.begin();
+   }
+
+   template <typename FormatContext>
+   auto format(const command_t& v, FormatContext& ctx) const {
+      return fmt::format_to(ctx.out(), "{} {} {} {} {} {} {}", v.type, v.a, v.b, v.c, v.d, v.e, v.f);
+   }
+};
+
+
 class PShape {
    friend PShapeImpl;
    std::shared_ptr<PShapeImpl> impl;
-   PShape( std::shared_ptr<PShapeImpl> impl_ );
-   friend PShape createShape();
+   PShape( std::shared_ptr<PShapeImpl> impl_ , bool );
+   friend PShape mkShape();
  public:
    static void init();
    static void optimize();
@@ -33,6 +125,10 @@ class PShape {
    float width=0, height=0;
 
    PShape();
+   PShape(const PShape&);
+   PShape(PShape&&);
+   PShape& operator=(const PShape&);
+   PShape& operator=(PShape&&) noexcept;
 
    bool operator==(const PShape &x) const {
       return impl == x.impl;
@@ -49,29 +145,29 @@ class PShape {
 
    const PMatrix& getShapeMatrix();
 
-   void addChild( const PShape shape );
+   void addChild( const PShape &shape );
 
+   void clearParentCache();
+   
    PShape getChild( int i );
 
    PShape getChild( std::string_view i );
-
-   float getStrokeWeight() const;
-
-   color getStrokeColor() const;
-
-   color getFillColor() const;
-
-   color getTintColor() const;
 
    bool isGroup() const;
 
    void setID( std::string_view );
 
+   bool usesGlobalStyle() const;
+
+   void showNormals(bool x);
+
    void enableStyle();
 
    void disableStyle();
 
-   void copyStyle( const PShape other );
+   void reserve(int cmds, int vertices);
+
+   void copyStyle( const PShape &other );
 
    void clear();
 
@@ -107,11 +203,9 @@ class PShape {
 
    void textureMode( int mode_ );
 
-   bool isTextureSet() const;
-
    void material(PMaterial &mat);
 
-   void texture(PImage img);
+   void texture(const PImage &img);
 
    void circleTexture();
 
@@ -162,11 +256,15 @@ class PShape {
 
    void ambient(float r,float g, float b);
 
+   void ambient(float r,float g, float b, float a);
+
    void emissive(float r,float g, float b);
+
+   void specular(float r,float g, float b, float a);
 
    void shininess(float r);
 
-   void specular(float r,float g,  float b, float a);
+   void noAmbient();
 
    void fill(float r,float g,  float b, float a);
 
@@ -196,9 +294,9 @@ class PShape {
 
    void noFill();
 
-   bool isStroked() const;
+   bool isStroked(const flat_style_t &parent_style) const;
 
-   bool isFilled() const;
+   bool isFilled(const flat_style_t &parent_style) const;
 
    void tint(float r,float g,  float b, float a);
 
@@ -228,19 +326,27 @@ class PShape {
 
    void setTint(color c);
 
-   void compile();
+   void compile(const flat_style_t &global_style);
 
-   bool isCompiled() const;
+   bool isCompiled(const flat_style_t &global_style);
 
-   gl::batch_t_ptr getBatch();
+   bool shouldCompile() const;
 
-   void flatten(gl::batch_t_ptr parent_batch, const PMatrix& transform, bool flatten_transforms) const;
+   gl::batch_t_ptr getCompiledBatch(const flat_style_t &style);
 
-   void draw_normals(gl::batch_t_ptr parent_batch, const PMatrix& transform, bool flatten_transforms) const;
+   style_t getStyle();
 
-   void draw_stroke(gl::batch_t_ptr parent_batch, const PMatrix& transform, bool flatten_transforms) const;
+   gl::batch_t_ptr getBatch() ;
 
-   void draw_fill(gl::batch_t_ptr parent_batch, const PMatrix& transform, bool flatten_transforms) const;
+   void clearSubBatches();
+
+   void flatten(gl::batch_t_ptr parent_batch, const flat_style_t &global_shape);
+
+   void flatten_without_subbatches(
+      gl::batch_t_ptr batch, const flat_style_t &style, const PMatrix &t,
+      std::vector<glm::mat4> &transforms,
+      std::vector<gl::texture_t_ptr> &textures, bool &uses_textures,
+      bool &uses_circles);
 
    int getChildCount() const;
 
@@ -249,6 +355,8 @@ class PShape {
    PVector getVertex(int i) const;
 
    PShape copy() const;
+
+   void accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles);
 
    void setVertex(int i, PVector v);
 
@@ -264,6 +372,6 @@ PShape drawUntexturedFilledEllipse(float x, float y, float width, float height, 
 
 PShape loadShapeOBJ(std::string_view objPath);
 PShape loadShape(std::string_view objPath);
-PShape createShape();
+PShape mkShape();
 
 #endif

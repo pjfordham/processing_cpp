@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <optional>
+#include <algorithm>
 #include <fmt/core.h>
 
 #include <glm/vec2.hpp>
@@ -14,10 +15,8 @@
 #include "processing_opengl_shader.h"
 #include "processing_opengl_texture.h"
 #include "processing_opengl_color.h"
-#include "processing_utils.h"
 #include "processing_enum.h"
 #include "processing_math.h"
-#include "processing_color.h"
 
 typedef int GLint;
 typedef unsigned int GLuint;
@@ -32,9 +31,6 @@ namespace gl {
       color_t fill;
       int tunit;
       int mindex;
-   };
-
-   struct material_t {
       glm::vec4 ambient;
       glm::vec4 specular;
       glm::vec4 emissive;
@@ -94,9 +90,11 @@ namespace gl {
 
    class VAO_t;
 
-   typedef std::shared_ptr<VAO_t>  VAO_t_ptr;
+   struct range_t {
+      int vao, start, size;
+   };
 
-   class batch_t {
+   class batch_t : public std::enable_shared_from_this<batch_t> {
       attribute_t Position;
       attribute_t Normal;
       attribute_t Color;
@@ -107,34 +105,135 @@ namespace gl {
       uniform_t Nmatrix;
       uniform_t TexOffset;
       attribute_t Ambient, Specular, Emissive, Shininess;
-      std::vector<VAO_t_ptr> vaos;
+      std::vector<std::unique_ptr<VAO_t>> vaos;
       bool uses_textures = false;
       bool uses_circles = false;
+      std::vector<range_t> vertices_to_reload;
+      std::vector<range_t> indices_to_reload;
 
    public:
-      batch_t() noexcept {}
+      batch_t() noexcept;
 
-      batch_t(const batch_t& x) noexcept = default;
+      batch_t(const batch_t& x) noexcept = delete;
       batch_t& operator=(const batch_t&) = delete;
 
-      batch_t(batch_t&& x) noexcept =default;
-      batch_t& operator=(batch_t&& other) noexcept=default;
+      batch_t(batch_t&& x) noexcept;
+      batch_t& operator=(batch_t&& other) noexcept;
+
+      ~batch_t();
+
+      class sub_batch_t {
+         int vao;
+         int vertex;
+         int index;
+         int vertex_count;
+         int index_count;
+         std::vector<vertex_t> *_vertices;
+         std::vector<unsigned short> *_indices;
+         int trID;
+         int txID;
+         int reservation;
+         batch_t &batch;
+
+         public:
+         sub_batch_t(batch_t &batch, int reservation, bool circle);
+         ~sub_batch_t() {
+            if (reservation != vertex_count) {
+               fmt::print("Reservation {} and vertext_count was {}\n", reservation, vertex_count);
+            }
+         }
+
+         range_t getRange() const {
+            return { vao, vertex, vertex_count };
+         }
+
+         void upload() const ;
+
+         void reload() {
+            batch.reload(*this);
+         }
+
+         int getVAO() const {
+            return vao;
+         }
+
+         int getVertexCount() const {
+            return vertex_count;
+         }
+
+         int getIndexCount() const {
+            return index_count;
+         }
+
+         vertex_t &verticesByIndex(int i) {
+            return (*_vertices)[ (*_indices)[index + i] ];
+         }
+
+         vertex_t &vertices(int i) {
+            return (*_vertices)[ vertex + i ];
+         }
+
+         const vertex_t *vertices_data() const {
+            return (*_vertices).data() + vertex;
+         }
+
+         const unsigned short *indices_data() const {
+            return (*_indices).data() + index;
+         }
+
+         void update_stroke_vertex( int i, const glm::vec3 &position, const color_t &fill ) {
+            return update_vertex(i, position, {0,0,0}, {0,0}, fill, {}, {}, fill, {});
+         }
+
+         int add_stroke_vertex( const glm::vec3 &position, const color_t &fill ) {
+            return add_vertex(position, {0,0,0}, {0,0}, fill, {}, {}, fill, {});
+         }
+
+         void update_vertex( int i,
+                             const glm::vec3 &position, const glm::vec3 &normal, const glm::vec2& coord,
+                             const color_t &fill, const glm::vec4 &ambient, const glm::vec4 &specular,
+                             const glm::vec4 &emissive, float shininess ) {
+            vertices(i) = {
+               position,
+               normal,
+               coord, fill, txID, trID,
+               ambient, specular, emissive, shininess
+            };
+         }
+
+         int add_vertex( const glm::vec3 &position, const glm::vec3 &normal, const glm::vec2& coord,
+                         const color_t &fill, const glm::vec4 &ambient, const glm::vec4 &specular,
+                         const glm::vec4 &emissive, float shininess ) {
+            (*_vertices).emplace_back( position,
+                                       normal,
+                                       coord, fill, txID, trID,
+                                       ambient, specular, emissive, shininess);
+            return vertex_count++;
+         }
+
+         unsigned short indices(int i) {
+            return (*_indices)[ index + i ] - vertex;
+         }
+
+         void add_index(int i) {
+            (*_indices).push_back( vertex + i );
+            index_count++;
+         }
+
+         void drop();
+      };
 
       void setup( const shader_t &shader );
       size_t size();
       void _load();
       void load();
+      void reload();
+      void reload(const sub_batch_t &s);
       void bind();
-
-      void setupTextures(VAO_t_ptr);
-      void draw();
-      void draw(const glm::mat4& transform);
+      void draw( const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights);
       void clear();
-      bool usesCircles() const;
-      bool usesTextures() const;
 
-      void vertices( const std::vector<vertex_t> &vertices,const std::vector<material_t> &materials,  const std::vector<unsigned short> &indices,
-                     const glm::mat4 &transform, bool flatten_transform, std::optional<texture_t_ptr> texture, std::optional<color_t> override );
+      void reserve(int count, bool circle);
    };
 
    typedef std::shared_ptr<batch_t>  batch_t_ptr;
@@ -143,8 +242,11 @@ namespace gl {
    class frame_t {
       struct geometry_t {
          batch_t_ptr batch;
+         std::vector<glm::mat4> transforms;
+         std::vector<gl::texture_t_ptr> textures;
          scene_t scene;
          const shader_t &shader;
+         bool uses_textures, uses_circles;
       };
       std::vector<geometry_t> geometries;
       color_t background_ = { 0.0F, 0.0F, 0.0F, 1.0F };
@@ -152,32 +254,14 @@ namespace gl {
 
    public:
       void background(color_t b);
-      void add(batch_t_ptr b, scene_t sc, const shader_t &sh);
+      void add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles);
       void clear();
       int render(framebuffer_t &fb);
    };
 
-   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader );
+   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
 
 } // namespace gl
-
-template <>
-struct fmt::formatter<gl::material_t> {
-   // Format the MyClass object
-   template <typename ParseContext>
-   constexpr auto parse(ParseContext& ctx) {
-      return ctx.begin();
-   }
-
-   template <typename FormatContext>
-   auto format(const gl::material_t& v, FormatContext& ctx) const {
-      return fmt::format_to(ctx.out(), "A{} S{} E{} Shine{}",
-                            v.ambient,
-                            v.specular,
-                            v.emissive,
-                            v.shininess);
-   }
-};
 
 template <>
 struct fmt::formatter<gl::vertex_t> {
@@ -188,13 +272,17 @@ struct fmt::formatter<gl::vertex_t> {
 
    template <typename FormatContext>
    auto format(const gl::vertex_t& v, FormatContext& ctx) const {
-      return fmt::format_to(ctx.out(), "P{} N{} M{} Tu{} Tc{} C{}",
+      return fmt::format_to(ctx.out(), "P{} N{} M{} Tu{} Tc{} C{} A{} S{} E{} Shine{}",
                             v.position,
                             v.normal,
                             v.mindex,
                             v.tunit,
                             v.coord,
-                            v.fill);
+                            v.fill,
+                            v.ambient,
+                            v.specular,
+                            v.emissive,
+                            v.shininess);
    }
 };
 

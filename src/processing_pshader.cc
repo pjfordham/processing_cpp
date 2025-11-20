@@ -5,6 +5,7 @@
 #include <string>
 #include <array>
 #include <fmt/core.h>
+#include <fstream>
 
 #include "glad/glad.h"
 #include "processing_opengl.h"
@@ -272,6 +273,8 @@ PShaderImpl::PShaderImpl(GLuint parent, const char *vertSource,
                          const char *fragSource)
    : shader(vertSource, fragSource) {
    DEBUG_METHOD();
+   gl::uniform_t uSampler = shader.get_uniform("texture");
+   uSampler.set(std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
 }
 
 PShaderImpl::~PShaderImpl() {
@@ -286,10 +289,6 @@ void PShaderImpl::bind() {
 void PShaderImpl::set_uniforms() {
    DEBUG_METHOD();
    for (auto& [id, value] : uniformsSampler) {
-      // if (value.isDirty()) {
-      //    value.updatePixels();
-      // }
-//      auto textureID = value.getTextureID();
       shader.set(id.c_str(), value);
    }
    shader.set_uniforms();
