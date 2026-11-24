@@ -1,4 +1,6 @@
 #include "processing_pshape.h"
+#include "processing_utils.h"
+#include "processing_opengl_texture.h"
 #include "processing_pshape_svg.h"
 #include "processing_math.h"
 #include <vector>

@@ -222,6 +222,7 @@ target_include_directories(Processing
   ${pixelmatch-cpp_SOURCE_DIR}/include
   )
 
+
 # Link the libraries
 target_link_libraries(Processing
     PUBLIC
@@ -235,6 +236,21 @@ target_link_libraries(Processing
     fmt::fmt
     )
 
+# Single shared precompiled header for processing.h, used only by the example
+# test targets. The library itself is built without a PCH.
+#
+# We build the PCH via a tiny helper static library that links Processing, so
+# it inherits all of Processing's include directories and compile flags. CMake
+# then generates the PCH with exactly the right flags, and the examples reuse
+# that single .pch file via -include-pch.
+add_library(ProcessingPCHGen STATIC src/processing_pch.cc)
+target_link_libraries(ProcessingPCHGen PRIVATE Processing)
+target_precompile_headers(ProcessingPCHGen PRIVATE
+  "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/processing.h>")
+
+set(PROCESSING_PCH "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx.pch")
+
+
 # Define the array of filenames
 set(skip_examples
   "examples/Demos/Graphics/DepthSort/DepthSort.cc"                                     # No depth sort
@@ -244,12 +260,6 @@ set(skip_examples
   "examples/Topics/Shaders/SepBlur/SepBlur.cc"                                         # Not sure
  )
 
-function(target_force_include target file)
-    target_compile_options(${target} PRIVATE
-        $<$<CXX_COMPILER_ID:MSVC>:/FI${file}>
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-include${file}>
-    )
-endfunction()
 
 function(ADD_EXAMPLE file_path)
 
@@ -284,7 +294,10 @@ function(ADD_EXAMPLE file_path)
   endif()
 
   target_link_libraries(${base_name} PRIVATE Processing)
-  target_force_include(${base_name} "${CMAKE_CURRENT_SOURCE_DIR}/include/processing.h")
+  add_dependencies(${base_name} ProcessingPCHGen)
+  target_compile_options(${base_name} PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/Yu"processing.h" /FI"processing.h">
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:SHELL:-include-pch ${PROCESSING_PCH}>)
 
   add_custom_command(TARGET ${base_name} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/data)
