@@ -41,33 +41,28 @@ namespace gl {
       std::vector<unsigned short> indices;
       std::vector<glm::mat4> transform_slots;
       std::vector<gl::texture_t_ptr> texture_slots;
-      std::unordered_map<glm::mat4, int, matrix_hasher> transform_indices;
-      std::unordered_map<gl::texture_t_ptr, int> texture_indices;
       int textures = 0;
       int transforms = 0;
 
-      int add_transform_calls = 0;
+      // Only the most recently added transform/texture is deduplicated. This
+      // covers the common case of many shapes sharing the last transform or
+      // texture without paying for a hash lookup on every add.
       int add_transform(const glm::mat4 &m) {
-         add_transform_calls++;
-         auto it = transform_indices.find(m);
-         if (it != transform_indices.end()) {
-            return it->second;
+         if (!transform_slots.empty() && m == transform_slots.back()) {
+            return static_cast<int>(transform_slots.size()) - 1;
          }
          int idx = static_cast<int>(transform_slots.size());
          transform_slots.push_back(m);
-         transform_indices.emplace(m, idx);
          transforms = static_cast<int>(transform_slots.size());
          return idx;
       }
 
       int add_texture(const gl::texture_t_ptr &t) {
-         auto it = texture_indices.find(t);
-         if (it != texture_indices.end()) {
-            return it->second;
+         if (!texture_slots.empty() && t == texture_slots.back()) {
+            return static_cast<int>(texture_slots.size()) - 1;
          }
          int idx = static_cast<int>(texture_slots.size());
          texture_slots.push_back(t);
-         texture_indices.emplace(t, idx);
          textures = static_cast<int>(texture_slots.size());
          return idx;
       }
@@ -715,8 +710,6 @@ namespace gl {
       std::swap(indices, other.indices);
       std::swap(transform_slots, other.transform_slots);
       std::swap(texture_slots, other.texture_slots);
-      std::swap(transform_indices, other.transform_indices);
-      std::swap(texture_indices, other.texture_indices);
       std::swap(textures, other.textures);
       std::swap(transforms, other.transforms);
       return *this;

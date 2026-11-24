@@ -96,17 +96,6 @@ namespace gl {
       int vao, start, size;
    };
 
-   struct matrix_hasher {
-      std::size_t operator()(const glm::mat4 &m) const noexcept {
-         std::size_t h = 0;
-         const float *data = glm::value_ptr(m);
-         for (int i = 0; i < 16; ++i) {
-            std::size_t v = std::hash<float>{}(data[i]);
-            h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-         }
-         return h;
-      }
-   };
 
    class batch_t : public std::enable_shared_from_this<batch_t> {
       attribute_t Position;

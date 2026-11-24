@@ -79,38 +79,36 @@ private:
    // and the gating flag individually.
    struct sub_batch_factory_t {
       bool shared = false;
-      glm::mat4 transform = glm::mat4(1.0f);
+      const glm::mat4 &transform;
       gl::texture_t_ptr texture = nullptr;
       bool uses_textures = false;
       bool uses_circles = false;
 
-      void set_shared(const glm::mat4 &t, const gl::texture_t_ptr &tex) {
-         shared = true;
-         transform = t;
-         texture = tex;
-      }
+      // Legacy (counter-based) path. The transform reference is unused on this
+      // path, so bind it to a static identity matrix.
+      sub_batch_factory_t() : transform(identity()) {}
 
-      void set_legacy() {
-         shared = false;
-      }
-
-      // Derive the circle/texture state from the resolved style, record
-      // whether the batch will need textures or circles, and configure the
-      // factory for the shared path. Returns whether the sub-batch should be
-      // treated as a circle.
-      bool configure(const flat_style_t &local_style, int kind,
-                     const PMatrix &local_transform) {
-         bool circle = kind == POINTS ||
+      // Shared (slot-deduping) path. Derive the circle/texture state from the
+      // resolved style, record whether the batch will need textures or circles,
+      // and store the transform for the sub-batch. `circle` reports whether the
+      // sub-batch should be treated as a circle.
+      sub_batch_factory_t(const flat_style_t &local_style, int kind,
+                          const PMatrix &local_transform, bool &circle)
+         : shared(true), transform(local_transform.glm_data()) {
+         circle = kind == POINTS ||
             (local_style.texture_enabled && local_style.texture_img == PImage::circle());
-         gl::texture_t_ptr tex = gl::texture_t::blank();
+         texture = gl::texture_t::blank();
          if (!circle && local_style.texture_enabled && local_style.texture_img) {
-            tex = local_style.texture_img.getTextureID();
+            texture = local_style.texture_img.getTextureID();
             uses_textures = true;
          } else if (circle) {
             uses_circles = true;
          }
-         set_shared( local_transform.glm_data(), tex );
-         return circle;
+      }
+
+      static const glm::mat4 &identity() {
+         static const glm::mat4 m = glm::mat4(1.0f);
+         return m;
       }
 
       void emplace(std::optional<gl::batch_t::sub_batch_t> &slot,
@@ -122,15 +120,7 @@ private:
          }
       }
 
-      gl::batch_t::sub_batch_t &emplace_ref(
-            std::optional<gl::batch_t::sub_batch_t> &slot,
-            gl::batch_t &batch, int reservation, bool circle) const {
-         emplace( slot, batch, reservation, circle );
-         return slot.value();
-      }
    };
-
-   sub_batch_factory_t factory_;
 
    int kind = POLYGON;
    int ci = 0;
@@ -1044,8 +1034,6 @@ public:
 
    void flatten_without_subbatches(gl::batch_t_ptr batch,
                                    const flat_style_t &parent_style, const PMatrix &parent_transform,
-                                   std::vector<glm::mat4> &transforms,
-                                   std::vector<gl::texture_t_ptr> &textures,
                                    bool &uses_textures,
                                    bool &uses_circles ) {
       DEBUG_METHOD();
@@ -1060,38 +1048,26 @@ public:
             // For all child shapes pass down transform and style from this shape
             // and continue to flatten.
             child.impl->flatten_without_subbatches(batch, local_style,
-                                                   local_transform, transforms,
-                                                   textures,uses_textures,uses_circles);
+                                                   local_transform,
+                                                   uses_textures,uses_circles);
          }
       } else {
           clearParentCache();
-          flatten_shared( batch, parent_style, local_transform );
-          uses_textures = uses_textures || factory_.uses_textures;
-          uses_circles = uses_circles || factory_.uses_circles;
+
+          bool circle = false;
+          sub_batch_factory_t factory( local_style, kind, local_transform, circle );
+          factory.emplace( sub_batch_fill, *batch, ci, circle );
+
+          _flatten(sub_batch_fill.value(), batch, local_style, factory);
+          dirty = false;
+
+          uses_textures = uses_textures || factory.uses_textures;
+          uses_circles = uses_circles || factory.uses_circles;
           clearSubBatches();
        }
     }
 
-   void flatten_shared(gl::batch_t_ptr batch, const flat_style_t &parent_style,
-                       const PMatrix &local_transform) {
-      DEBUG_METHOD();
-
-      flat_style_t local_style = style.resolve_style( parent_style );
-
-      if ( kind == GROUP ) {
-         for (auto &&child : children) {
-            child.impl->flatten_shared(batch, local_style, local_transform * child.impl->shape_matrix);
-         }
-      } else {
-         bool circle = factory_.configure( local_style, kind, local_transform );
-         auto &sb = factory_.emplace_ref( sub_batch_fill, *batch, ci, circle );
-
-         _flatten(sb, batch, local_style);
-      }
-      dirty = false;
-   }
-
-    void _flatten(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, flat_style_t local_style)  {
+    void _flatten(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, flat_style_t local_style, const sub_batch_factory_t &factory)  {
 
          std::vector<int> contour; // TODO: reserve amount for this.
          std::vector<vInfoExtra> extras;
@@ -1256,14 +1232,14 @@ public:
             }
 
             if (local_style.draw_normals) {
-               draw_normals(sb, batch);
+               draw_normals(sb, batch, factory);
             }
          } else {
             sb.drop();
             sub_batch_fill.reset();
          }
          if (stroke) {
-            draw_stroke( batch, local_style.stroke_end_cap, contour, extras, idx );
+            draw_stroke( batch, local_style.stroke_end_cap, contour, extras, idx, factory );
          }
  }
 
@@ -1282,17 +1258,18 @@ public:
          }
       } else {
          bool circle = kind == POINTS || (local_style.texture_enabled && local_style.texture_img == PImage::circle());
-         factory_.set_legacy();
-         auto &sb = factory_.emplace_ref( sub_batch_fill, *batch, ci, circle );
+         sub_batch_factory_t factory;
+         factory.emplace( sub_batch_fill, *batch, ci, circle );
 
-         _flatten(sb, batch, local_style);
+         _flatten(sub_batch_fill.value(), batch, local_style, factory);
       }
       dirty = false;
    }
 
-   void draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch);
+   void draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory);
    void draw_stroke( gl::batch_t_ptr batch, int strokeEndCap,
-                     const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx);
+                     const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx,
+                     const sub_batch_factory_t &factory);
 
    int getChildCount() const {
       DEBUG_METHOD();
@@ -1845,7 +1822,7 @@ void drawTriangleNormal(gl::batch_t::sub_batch_t &ssb, const gl::vertex_t &p0, c
    drawLine(ssb, pos, pos + length * n, length/10.0f,length/10.0f,GL_RED,GL_RED);
 }
 
-void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch) {
+void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory) {
    DEBUG_METHOD();
 
    // Nothing to draw if there are no triangles to derive normals from.
@@ -1854,7 +1831,7 @@ void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batc
       return;
    }
 
-   factory_.emplace( sub_batch_normals, *batch, 4 * (sb.getIndexCount() / 3), false );
+   factory.emplace( sub_batch_normals, *batch, 4 * (sb.getIndexCount() / 3), false );
    auto &ssb = sub_batch_normals.value();
 
    switch( kind ) {
@@ -1891,12 +1868,13 @@ void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batc
 }
 
 void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
-                              int strokeEndCap, const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx)  {
+                              int strokeEndCap, const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx,
+                              const sub_batch_factory_t &factory)  {
 
    DEBUG_METHOD();
 
    auto emplace_stroke = [&](int reservation, bool circle) {
-      factory_.emplace( sub_batch_stroke, *batch, reservation, circle );
+      factory.emplace( sub_batch_stroke, *batch, reservation, circle );
    };
 
    switch( kind ) {
@@ -2679,10 +2657,8 @@ void PShape::flatten(gl::batch_t_ptr batch, const flat_style_t &style) {
 
 void PShape::flatten_without_subbatches(
    gl::batch_t_ptr batch, const flat_style_t &style, const PMatrix &t,
-   std::vector<glm::mat4> &transforms,
-   std::vector<gl::texture_t_ptr> &textures, bool &uses_textures,
-   bool &uses_circles) {
-   return impl->flatten_without_subbatches(batch, style, t, transforms, textures,
+   bool &uses_textures, bool &uses_circles) {
+   return impl->flatten_without_subbatches(batch, style, t,
                                            uses_textures, uses_circles);
 }
 
