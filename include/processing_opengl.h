@@ -5,12 +5,14 @@
 #include <memory>
 #include <optional>
 #include <algorithm>
+#include <unordered_map>
 #include <fmt/core.h>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <glm/mat4x4.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "processing_opengl_shader.h"
 #include "processing_opengl_texture.h"
@@ -94,6 +96,18 @@ namespace gl {
       int vao, start, size;
    };
 
+   struct matrix_hasher {
+      std::size_t operator()(const glm::mat4 &m) const noexcept {
+         std::size_t h = 0;
+         const float *data = glm::value_ptr(m);
+         for (int i = 0; i < 16; ++i) {
+            std::size_t v = std::hash<float>{}(data[i]);
+            h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+         }
+         return h;
+      }
+   };
+
    class batch_t : public std::enable_shared_from_this<batch_t> {
       attribute_t Position;
       attribute_t Normal;
@@ -134,9 +148,14 @@ namespace gl {
          int txID;
          int reservation;
          batch_t &batch;
+         // Captured at construction time so drop() doesn't have to re-derive
+         // which path this sub-batch belongs to.
+         bool shared_ = false;
 
          public:
          sub_batch_t(batch_t &batch, int reservation, bool circle);
+         sub_batch_t(batch_t &batch, int reservation, bool circle,
+                     const glm::mat4 &transform, const texture_t_ptr &texture);
          ~sub_batch_t() {
             if (reservation != vertex_count) {
                fmt::print("Reservation {} and vertext_count was {}\n", reservation, vertex_count);
@@ -233,7 +252,7 @@ namespace gl {
       void draw( const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights);
       void clear();
 
-      void reserve(int count, bool circle);
+      void reserve(int count, bool circle, bool shared);
    };
 
    typedef std::shared_ptr<batch_t>  batch_t_ptr;

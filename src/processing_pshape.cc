@@ -72,6 +72,65 @@ private:
    std::optional<gl::batch_t::sub_batch_t> sub_batch_fill;
    std::optional<gl::batch_t::sub_batch_t> sub_batch_stroke;
 
+   // Captures everything needed to create a sub_batch in either the shared
+   // (slot-deduping) path or the original (counter-based) path. Passed down the
+   // flatten call tree so call sites don't need to thread transform/texture
+   // and the gating flag individually.
+   struct sub_batch_factory_t {
+      bool shared = false;
+      glm::mat4 transform = glm::mat4(1.0f);
+      gl::texture_t_ptr texture = nullptr;
+      bool uses_textures = false;
+      bool uses_circles = false;
+
+      void set_shared(const glm::mat4 &t, const gl::texture_t_ptr &tex) {
+         shared = true;
+         transform = t;
+         texture = tex;
+      }
+
+      void set_legacy() {
+         shared = false;
+      }
+
+      // Derive the circle/texture state from the resolved style, record
+      // whether the batch will need textures or circles, and configure the
+      // factory for the shared path. Returns whether the sub-batch should be
+      // treated as a circle.
+      bool configure(const flat_style_t &local_style, int kind,
+                     const PMatrix &local_transform) {
+         bool circle = kind == POINTS ||
+            (local_style.texture_enabled && local_style.texture_img == PImage::circle());
+         gl::texture_t_ptr tex = gl::texture_t::blank();
+         if (!circle && local_style.texture_enabled && local_style.texture_img) {
+            tex = local_style.texture_img.getTextureID();
+            uses_textures = true;
+         } else if (circle) {
+            uses_circles = true;
+         }
+         set_shared( local_transform.glm_data(), tex );
+         return circle;
+      }
+
+      void emplace(std::optional<gl::batch_t::sub_batch_t> &slot,
+                   gl::batch_t &batch, int reservation, bool circle) const {
+         if (shared) {
+            slot.emplace( batch, reservation, circle, transform, texture );
+         } else {
+            slot.emplace( batch, reservation, circle );
+         }
+      }
+
+      gl::batch_t::sub_batch_t &emplace_ref(
+            std::optional<gl::batch_t::sub_batch_t> &slot,
+            gl::batch_t &batch, int reservation, bool circle) const {
+         emplace( slot, batch, reservation, circle );
+         return slot.value();
+      }
+   };
+
+   sub_batch_factory_t factory_;
+
    int kind = POLYGON;
    int ci = 0;
    int qi = 0;
@@ -997,22 +1056,32 @@ public:
                                                    textures,uses_textures,uses_circles);
          }
       } else {
-          /* Stiil use individual sub_batch for each shape but set texture and
-           * transform explicitly. with a new version of add_vertex? or maybe flag
-           * in new constructor to ignore what's specified by add vertex, maybe -1
-           * means derive yourself and real value means use this. */
-
-          // Rewrite without subbatches, we should flatten like we used to here
-          // merging textures and transforms on the fly to reduce number of batches
-
           clearParentCache();
-          flatten( batch, parent_style );
-          accumulateTransformsAndTextures(parent_transform.glm_data(), transforms,
-                                          textures,
-                                          uses_textures, uses_circles);
+          flatten_shared( batch, parent_style, local_transform );
+          uses_textures = uses_textures || factory_.uses_textures;
+          uses_circles = uses_circles || factory_.uses_circles;
           clearSubBatches();
        }
     }
+
+   void flatten_shared(gl::batch_t_ptr batch, const flat_style_t &parent_style,
+                       const PMatrix &local_transform) {
+      DEBUG_METHOD();
+
+      flat_style_t local_style = style.resolve_style( parent_style );
+
+      if ( kind == GROUP ) {
+         for (auto &&child : children) {
+            child.impl->flatten_shared(batch, local_style, local_transform * child.impl->shape_matrix);
+         }
+      } else {
+         bool circle = factory_.configure( local_style, kind, local_transform );
+         auto &sb = factory_.emplace_ref( sub_batch_fill, *batch, ci, circle );
+
+         _flatten(sb, batch, local_style);
+      }
+      dirty = false;
+   }
 
     void _flatten(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, flat_style_t local_style)  {
 
@@ -1205,8 +1274,8 @@ public:
          }
       } else {
          bool circle = kind == POINTS || (local_style.texture_enabled && local_style.texture_img == PImage::circle());
-         sub_batch_fill.emplace( *batch, ci, circle );
-         auto &sb = sub_batch_fill.value();
+         factory_.set_legacy();
+         auto &sb = factory_.emplace_ref( sub_batch_fill, *batch, ci, circle );
 
          _flatten(sb, batch, local_style);
       }
@@ -1770,7 +1839,8 @@ void drawTriangleNormal(gl::batch_t::sub_batch_t &ssb, const gl::vertex_t &p0, c
 
 void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch) {
    DEBUG_METHOD();
-   gl::batch_t::sub_batch_t ssb( *batch, 4 * (sb.getIndexCount() / 3), false);
+   std::optional<gl::batch_t::sub_batch_t> ssb_opt;
+   auto &ssb = factory_.emplace_ref( ssb_opt, *batch, 4 * (sb.getIndexCount() / 3), false );
 
    switch( kind ) {
    case TRIANGLE_STRIP_NOSTROKE:
@@ -1803,6 +1873,10 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
 
    DEBUG_METHOD();
 
+   auto emplace_stroke = [&](int reservation, bool circle) {
+      factory_.emplace( sub_batch_stroke, *batch, reservation, circle );
+   };
+
    switch( kind ) {
    case TRIANGLES_NOSTROKE:
    case TRIANGLE_STRIP_NOSTROKE:
@@ -1810,7 +1884,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
       break;
    case POINTS:
    {
-      sub_batch_stroke.emplace( *batch, 4 * extras.size(), true );
+      emplace_stroke( 4 * extras.size(), true );
       for (int i = 0; i< extras.size() ; ++i ) {
          drawUntexturedFilledEllipse_sb( sub_batch_stroke.value(),
                                          extras[i].position.x, extras[i].position.y,
@@ -1824,7 +1898,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    {
       // TODO: Fix mitred lines to somehow work in 3D
       if (idx.size() > 0) {
-         sub_batch_stroke.emplace( *batch, idx.size() * 4, false);
+         emplace_stroke( idx.size() * 4, false );
          for (int i = 0; i < idx.size(); i+=3 ) {
             unsigned short i0 = idx[i];
             unsigned short i1 = idx[i+1];
@@ -1845,7 +1919,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          }
          return;
       } else {
-         sub_batch_stroke.emplace( *batch,  extras.size() * 4, false);
+         emplace_stroke( extras.size() * 4, false );
          for (int i = 0; i < extras.size(); i+=3 ) {
             PVector p0 = extras[i].position;
             PVector p1 = extras[i+1].position;
@@ -1866,7 +1940,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    }
    case LINES:
    {
-      sub_batch_stroke.emplace( *batch,  extras.size() * 2, false);
+      emplace_stroke( extras.size() * 2, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size(); i+=2 ) {
          PVector p0 = extras[i].position;
@@ -1884,12 +1958,12 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    {
       if (extras.size() > 2 ) {
          if (type == OPEN_SKIP_FIRST_VERTEX_FOR_STROKE) {
-            sub_batch_stroke.emplace( *batch,  4 + (extras.size() - 3) * 2, false);
+            emplace_stroke( 4 + (extras.size() - 3) * 2, false );
             drawLinePoly( sub_batch_stroke.value(), extras.size() - 1, extras.data()+1, false );
             return;
          } else {
             if ( contour.empty() ) {
-               sub_batch_stroke.emplace( *batch,  4 + (extras.size() - 2) * 2 + (type == CLOSE ? 2:0), false);
+               emplace_stroke( 4 + (extras.size() - 2) * 2 + (type == CLOSE ? 2:0), false );
                drawLinePoly( sub_batch_stroke.value(), extras.size(), extras.data(), type == CLOSE );
                return;
             } else {
@@ -1903,7 +1977,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
                for ( int i = 0; i < qq.size() - 1; ++i ) {
                   res += 4 + ((qq[i+1]-qq[i]) - 2) * 2 + (type == CLOSE ? 2:0);
                }
-               sub_batch_stroke.emplace( *batch,  res, false);
+               emplace_stroke( res, false );
                if (contour[0] != 0) {
                   drawLinePoly( sub_batch_stroke.value(), contour[0], extras.data(), type == CLOSE);
                }
@@ -1918,7 +1992,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
       } else if (extras.size() == 2) {
          switch(strokeEndCap) {
          case ROUND: {
-            sub_batch_stroke.emplace( *batch,  18, false );
+            emplace_stroke( 18, false );
             drawRoundLine( sub_batch_stroke.value(),
                            extras[0].position, extras[1].position,
                            extras[0].weight, extras[1].weight,
@@ -1927,7 +2001,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             return;
             break;
          case PROJECT: {
-            sub_batch_stroke.emplace( *batch,  4, false );
+            emplace_stroke( 4, false );
             drawCappedLine( sub_batch_stroke.value(),
                             extras[0].position, extras[1].position,
                             extras[0].weight, extras[1].weight,
@@ -1936,7 +2010,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          }
             break;
          case SQUARE: {
-            sub_batch_stroke.emplace( *batch,  4, false );
+            emplace_stroke( 4, false );
             drawLine( sub_batch_stroke.value(),
                       extras[0].position, extras[1].position,
                       extras[0].weight, extras[1].weight,
@@ -1948,9 +2022,9 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             abort();
          }
       } else if (extras.size() == 1) {
-         sub_batch_stroke.emplace( *batch,  4, false );
+         emplace_stroke( 4, false );
          drawUntexturedFilledEllipse_sb(sub_batch_stroke.value(),
-                                        sub_batch_stroke.value().vertices(0).position.x, sub_batch_stroke.value().vertices(0).position.y,
+                                        extras[0].position.x, extras[0].position.y,
                                         extras[0].weight, extras[0].weight,
                                         extras[0].gl_stroke );
          return;
@@ -1960,7 +2034,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    case QUAD:
    case QUADS:
    {
-      sub_batch_stroke.emplace( *batch,  extras.size() * 4, false);
+      emplace_stroke( extras.size() * 4, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size(); i+=4 ) {
          PVector p0 = extras[i].position;
@@ -1986,7 +2060,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    }
    case QUAD_STRIP:
    {
-      sub_batch_stroke.emplace( *batch,  (extras.size()-2) * 4 * 2, false );
+      emplace_stroke( (extras.size()-2) * 4 * 2, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size()-2; i+=2 ) {
          PVector p0 = extras[i+0].position;
@@ -2012,7 +2086,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    }
    case TRIANGLE_STRIP:
    {
-      sub_batch_stroke.emplace( *batch,  (extras.size()-2) * 8 + 4, false);
+      emplace_stroke( (extras.size()-2) * 8 + 4, false );
       drawLine(sub_batch_stroke.value(),
                extras[0].position, extras[1].position,
                extras[0].weight, extras[1].weight,
@@ -2036,7 +2110,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    }
    case TRIANGLE_FAN:
    {
-      sub_batch_stroke.emplace( *batch,  (extras.size()-1) * 4 * 3, false);
+      emplace_stroke( (extras.size()-1) * 4 * 3, false );
       // TODO: Proper 3D miters for triangle fan edges
       int n = extras.size();
       if (n < 3) break;

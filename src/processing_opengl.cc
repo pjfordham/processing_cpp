@@ -32,10 +32,45 @@ namespace gl {
       friend struct fmt::formatter<VAO_t>;
 
       bool attributes_bound = false;
+      // Which bookkeeping path this VAO belongs to. Set once when the VAO is
+      // created by reserve(); never changes afterwards. A VAO is either fully
+      // legacy (counter-based, one shape per batch) or fully shared
+      // (slot-based, many shapes merged into one batch) — never both.
+      bool shared = false;
       std::vector<vertex_t> vertices;
       std::vector<unsigned short> indices;
+      std::vector<glm::mat4> transform_slots;
+      std::vector<gl::texture_t_ptr> texture_slots;
+      std::unordered_map<glm::mat4, int, matrix_hasher> transform_indices;
+      std::unordered_map<gl::texture_t_ptr, int> texture_indices;
       int textures = 0;
       int transforms = 0;
+
+      int add_transform_calls = 0;
+      int add_transform(const glm::mat4 &m) {
+         add_transform_calls++;
+         auto it = transform_indices.find(m);
+         if (it != transform_indices.end()) {
+            return it->second;
+         }
+         int idx = static_cast<int>(transform_slots.size());
+         transform_slots.push_back(m);
+         transform_indices.emplace(m, idx);
+         transforms = static_cast<int>(transform_slots.size());
+         return idx;
+      }
+
+      int add_texture(const gl::texture_t_ptr &t) {
+         auto it = texture_indices.find(t);
+         if (it != texture_indices.end()) {
+            return it->second;
+         }
+         int idx = static_cast<int>(texture_slots.size());
+         texture_slots.push_back(t);
+         texture_indices.emplace(t, idx);
+         textures = static_cast<int>(texture_slots.size());
+         return idx;
+      }
 
       VAO_t() noexcept;
 
@@ -412,54 +447,84 @@ namespace gl {
       }
    }
 
-   void batch_t::reserve( int count, bool circle ) {
-      if ( circle ) {
-         // Ensure current VAO has everything we need for this sub_batch
-         const int MaxTextureImageUnits = 15; // keep one spare
-         const int MaxTransformsPerBatch = 16;
-         if ( (vaos.size() == 0) ||
-              (vaos.back()->vertices.size() + count > 65536) ||
-              (vaos.back()->transforms == MaxTransformsPerBatch) ) {
-            vaos.emplace_back(std::make_unique<VAO_t>());
+   void batch_t::reserve( int count, bool circle, bool shared ) {
+      const int MaxTextureImageUnits = 15; // keep one spare
+      const int MaxTransformsPerBatch = 16;
+
+      // A VAO must never mix paths, so a new VAO is only created when the
+      // current one is full *for the path we're on*. The two paths track
+      // their occupancy in different places:
+      //   legacy: transforms / textures counters
+      //   shared: transform_slots / texture_slots vectors
+      bool full = false;
+      if ( vaos.size() != 0 ) {
+         const VAO_t &v = *vaos.back();
+         if (v.vertices.size() + count > 65536) {
+            full = true;
+         } else if (shared) {
+            if (v.transform_slots.size() >= MaxTransformsPerBatch) full = true;
+            if (!circle && v.texture_slots.size() >= MaxTextureImageUnits) full = true;
+         } else {
+            if (v.transforms >= MaxTransformsPerBatch) full = true;
+            if (!circle && v.textures >= MaxTextureImageUnits) full = true;
          }
-      } else {
-         // Ensure current VAO has everything we need for this sub_batch
-         const int MaxTextureImageUnits = 15; // keep one spare
-         const int MaxTransformsPerBatch = 16;
-         if ( (vaos.size() == 0) ||
-              (vaos.back()->vertices.size() + count > 65536) ||
-              (vaos.back()->transforms == MaxTransformsPerBatch) ||
-              (vaos.back()->textures == MaxTextureImageUnits) ) {
-           // TEXTURE SHARING ISN'T WORKING ever batch has 15 textures, every batch should only have 1 for Esfera?
-           // fmt::print("{}", (vaos.size() == 0));
-            // if (vaos.size() != 0) {
-            //    fmt::print(" {} {} {} {}\n",
-            //               (vaos.back()->vertices.size() + count > 65536),
-            //               (vaos.back()->transforms == MaxTransformsPerBatch),
-            //               (vaos.back()->textures == MaxTextureImageUnits), vaos.back()->textures);
-            // } else {
-            //     //fmt::print("\n");
-            // }
-            vaos.emplace_back(std::make_unique<VAO_t>());
-         }
+      }
+
+      if ( vaos.size() == 0 || vaos.back()->shared != shared || full ) {
+         vaos.emplace_back(std::make_unique<VAO_t>());
+         vaos.back()->shared = shared;
       }
    }
 
    void batch_t::sub_batch_t::drop() {
       (*_indices).erase( (*_indices).end() - index_count, (*_indices).end());
       (*_vertices).erase( (*_vertices).end() - vertex_count, (*_vertices).end());
-      if (txID != -1) batch.vaos.back()->textures--;
-      batch.vaos.back()->transforms--;
+      // Use the VAO this sub-batch was created in, not vaos.back(), which may
+      // have changed if reserve() pushed a new VAO in the meantime.
+      auto &cvao = *batch.vaos[vao];
+      if (!shared_) {
+         // Legacy path: counters must stay in sync with the flat
+         // transforms/textures vectors populated by
+         // accumulateTransformsAndTextures, so undo the increments.
+         if (txID != -1) cvao.textures--;
+         cvao.transforms--;
+      }
+      // Shared path: slots are owned by the VAO's slot lists and may be shared
+      // with other sub-batches, so we must not remove them here.
       index_count = 0;
       vertex_count = 0;
       reservation = 0; // Supresss warning message about wrong reservation.
    }
 
+   batch_t::sub_batch_t::sub_batch_t(batch_t &batch_, int reservation_, bool circle,
+                                     const glm::mat4 &transform, const texture_t_ptr &texture)
+      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
+        shared_(true) {
+
+      batch.reserve(reservation, circle, true);
+
+      if (circle) {
+         txID = -1;
+      } else {
+         txID = batch.vaos.back()->add_texture(texture);
+      }
+
+      trID = batch.vaos.back()->add_transform(transform);
+      vao = (int)batch.vaos.size() - 1;
+
+      auto &cvao = *batch.vaos.back();
+      vertex = (int)cvao.vertices.size();
+      index = (int)cvao.indices.size();
+      _vertices = &(cvao.vertices);
+      _indices = &(cvao.indices);
+   }
+
    batch_t::sub_batch_t::sub_batch_t(batch_t &batch_, int reservation_, bool circle)
-      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0) {
+      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
+        shared_(false) {
 
       // handle circle
-      batch.reserve(reservation, circle);
+      batch.reserve(reservation, circle, false);
 
       if (circle) {
          txID = -1;
@@ -512,11 +577,15 @@ namespace gl {
       int z = 0;
       int total_transforms = 0;
       int total_textures = 0;
+      // Only legacy VAOs consume entries from the flat vectors, so only they
+      // contribute to the consistency check.
       for (auto &vao : vaos) {
-         total_transforms += vao->transforms;
-         total_textures += vao->textures;
+         if (!vao->shared) {
+            total_transforms += vao->transforms;
+            total_textures += vao->textures;
+         }
       }
-      if (total_transforms != transforms.size()) {
+      if (total_transforms != transforms.size() && transforms.size() != 0) {
          fmt::print(stderr, "Transform count doens't match {} {}\n",
                     total_transforms, transforms.size());
          abort();
@@ -529,10 +598,26 @@ namespace gl {
             vao->debugPrint();
          }
 
-         std::span<const glm::mat4> local_transforms(transforms.data() + i, vao->transforms);
-         std::span<const gl::texture_t_ptr> local_textures(textures.data() + j, vao->textures);
-         i += vao->transforms;
-         j += vao->textures;
+         // The two paths store their transforms/textures in different places.
+         // Legacy VAOs slice the flat vectors passed into draw(); shared VAOs
+         // own their slots and read them directly. Only the legacy path
+         // advances the flat-vector cursors.
+         std::span<const glm::mat4> local_transforms;
+         std::span<const gl::texture_t_ptr> local_textures;
+         if (vao->shared) {
+            local_transforms = { vao->transform_slots.data(), vao->transform_slots.size() };
+            local_textures = { vao->texture_slots.data(), vao->texture_slots.size() };
+         } else {
+            local_transforms = { transforms.data() + i, (size_t)vao->transforms };
+            local_textures = { textures.data() + j, (size_t)vao->textures };
+            i += vao->transforms;
+            j += vao->textures;
+         }
+
+         if (vao->indices.empty()) {
+            // Nothing to draw for this VAO (e.g. all sub-batches were dropped).
+            continue;
+         }
 
          Mmatrix.set( local_transforms );
 
@@ -549,6 +634,12 @@ namespace gl {
             int k = 0;
             for (const auto &img : local_textures) {
                if (img != texture_t::circle()) {
+                  if (k >= static_cast<int>(textureOffsets.size())) {
+                     // More textures than the shader's sampler array can hold.
+                     // This should not happen if reserve() enforces the limit,
+                     // but guard against it rather than writing out of bounds.
+                     break;
+                  }
                   glActiveTexture(GL_TEXTURE0 + k);
                   textureOffsets[k++] = glm::vec2(1.0 / img->get_width(), 1.0 / img->get_height());
                   img->_bind();
@@ -619,8 +710,13 @@ namespace gl {
       std::swap(vao, other.vao);
       std::swap(indexId, other.indexId);
       std::swap(vertexId, other.vertexId);
+      std::swap(shared, other.shared);
       std::swap(vertices, other.vertices);
       std::swap(indices, other.indices);
+      std::swap(transform_slots, other.transform_slots);
+      std::swap(texture_slots, other.texture_slots);
+      std::swap(transform_indices, other.transform_indices);
+      std::swap(texture_indices, other.texture_indices);
       std::swap(textures, other.textures);
       std::swap(transforms, other.transforms);
       return *this;
@@ -862,8 +958,9 @@ struct fmt::formatter<gl::VAO_t> {
 
    template <typename FormatContext>
    auto format(const gl::VAO_t& v, FormatContext& ctx) const {
-      return format_to(ctx.out(), "VAO:{:2} VID:{:2} IID:{:2} V{:8} I{:8} Tx{:2} Tr{:2}",
+      return format_to(ctx.out(), "VAO:{:2} VID:{:2} IID:{:2} V{:8} I{:8} Tx{:2} Tr{:2} {}",
                        v.vao, v.vertexId, v.indexId,
-                       v.vertices.size(), v.indices.size(), v.textures, v.transforms);
+                       v.vertices.size(), v.indices.size(), v.textures, v.transforms,
+                       v.shared ? "shared" : "legacy");
    }
 };
