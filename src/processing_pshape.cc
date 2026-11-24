@@ -71,6 +71,7 @@ private:
 
    std::optional<gl::batch_t::sub_batch_t> sub_batch_fill;
    std::optional<gl::batch_t::sub_batch_t> sub_batch_stroke;
+   std::optional<gl::batch_t::sub_batch_t> sub_batch_normals;
 
    // Captures everything needed to create a sub_batch in either the shared
    // (slot-deduping) path or the original (counter-based) path. Passed down the
@@ -250,6 +251,7 @@ public:
          cached_batch.reset();
          sub_batch_fill.reset();
          sub_batch_stroke.reset();
+         sub_batch_normals.reset();
       }
    }
 
@@ -324,6 +326,7 @@ public:
       cached_batch.reset();
       sub_batch_fill.reset();
       sub_batch_stroke.reset();
+      sub_batch_normals.reset();
       immediateMode = false;
    }
 
@@ -401,6 +404,10 @@ public:
              if (kind == POINTS) {
                  uses_circles = true;
              }
+             textures.push_back(gl::texture_t::blank());
+             transforms.push_back(local_transform.glm_data());
+         }
+         if (sub_batch_normals) {
              textures.push_back(gl::texture_t::blank());
              transforms.push_back(local_transform.glm_data());
          }
@@ -1031,6 +1038,7 @@ public:
       } else {
          sub_batch_fill.reset();
          sub_batch_stroke.reset();
+         sub_batch_normals.reset();
       }
    }
 
@@ -1839,8 +1847,15 @@ void drawTriangleNormal(gl::batch_t::sub_batch_t &ssb, const gl::vertex_t &p0, c
 
 void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch) {
    DEBUG_METHOD();
-   std::optional<gl::batch_t::sub_batch_t> ssb_opt;
-   auto &ssb = factory_.emplace_ref( ssb_opt, *batch, 4 * (sb.getIndexCount() / 3), false );
+
+   // Nothing to draw if there are no triangles to derive normals from.
+   if (sb.getIndexCount() == 0) {
+      sub_batch_normals.reset();
+      return;
+   }
+
+   factory_.emplace( sub_batch_normals, *batch, 4 * (sb.getIndexCount() / 3), false );
+   auto &ssb = sub_batch_normals.value();
 
    switch( kind ) {
    case TRIANGLE_STRIP_NOSTROKE:
@@ -1865,6 +1880,13 @@ void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batc
    default:
       abort();
       break;
+   }
+
+   // If nothing was actually written, drop the sub-batch so it doesn't
+   // contribute an empty transform/texture slot.
+   if (sub_batch_normals && sub_batch_normals->getVertexCount() == 0) {
+      sub_batch_normals->drop();
+      sub_batch_normals.reset();
    }
 }
 
