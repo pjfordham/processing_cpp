@@ -259,6 +259,8 @@ public:
    void curveVertex(PVector c);
    void curveVertex(float x, float y);
 
+   void bezierDetail(int detail);
+
    void textureMode( int mode_ );
    void texture(PImage img);
    void noTexture();

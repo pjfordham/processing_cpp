@@ -71,6 +71,8 @@ public:
    float xsphere_ures = 30;
    float xsphere_vres = 30;
 
+   int bezier_detail = 20;
+
    flat_style_t default_style;
 
    PShape _shape;
@@ -253,6 +255,10 @@ public:
          saveFrame( result.string() );
       }
       return true;
+   }
+
+   void bezierDetail(int detail) {
+      bezier_detail = std::max(1, detail);
    }
 
    void pushMatrix() {
@@ -844,6 +850,18 @@ public:
       shape( pshape );
    }
 
+   void bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4) {
+      _shape.bezierVertex(x2, y2, x3, y3, x4, y4, bezier_detail);
+   }
+
+   void bezierVertex(PVector v2, PVector v3, PVector v4) {
+      _shape.bezierVertex(v2, v3, v4, bezier_detail);
+   }
+
+   void bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4) {
+      _shape.bezierVertex(x2, y2, z2, x3, y3, z3, x4, y4, z4, bezier_detail);
+   }
+
    void endShape(int type = OPEN) {
       _shape.endShape(type);
       shape( _shape );
@@ -857,7 +875,7 @@ public:
       PShape bezier = createShape();
       bezier.beginShape(POLYGON);
       bezier.vertex(x1, y1);
-      bezier.bezierVertex(x2, y2, x3, y3, x4, y4);
+      bezier.bezierVertex(x2, y2, x3, y3, x4, y4, bezier_detail);
       bezier.endShape(OPEN);
       return bezier;
    }
@@ -1642,15 +1660,15 @@ void PGraphics::strokeCap( int cap ) {
 }
 
 void PGraphics::bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4){
-   return impl->_shape.bezierVertex(x2,y2,x3,y3,x4,y4);
+   return impl->bezierVertex(x2,y2,x3,y3,x4,y4);
 }
 
 void PGraphics::bezierVertex(PVector v2, PVector v3, PVector v4){
-   return impl->_shape.bezierVertex(v2,v3,v4);
+   return impl->bezierVertex(v2,v3,v4);
 }
 
 void PGraphics::bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4){
-   return impl->_shape.bezierVertex(x2,y2,z2,x3,y3,z3,x4,y4,z4);
+   return impl->bezierVertex(x2,y2,z2,x3,y3,z3,x4,y4,z4);
 }
 
 void PGraphics::curveVertex( PVector c ) {
@@ -1663,6 +1681,10 @@ void PGraphics::curveVertex( float x, float y ) {
 
 void PGraphics::curveTightness( float alpha ) {
    return impl->_shape.curveTightness(alpha);
+}
+
+void PGraphics::bezierDetail(int detail) {
+   return impl->bezierDetail(detail);
 }
 
 void PGraphics::normal(PVector p){

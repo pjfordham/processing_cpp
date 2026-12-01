@@ -83,6 +83,7 @@ MAKE_GLOBAL(noNormal, surface.g);
 MAKE_GLOBAL(bezierVertex, surface.g);
 MAKE_GLOBAL(curveVertex, surface.g);
 MAKE_GLOBAL(curveTightness, surface.g);
+MAKE_GLOBAL(bezierDetail, surface.g);
 MAKE_GLOBAL(endShape, surface.g);
 MAKE_GLOBAL(image, surface.g);
 MAKE_GLOBAL(imageMode, surface.g);

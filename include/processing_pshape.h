@@ -235,9 +235,15 @@ class PShape {
 
    void bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4);
 
+   void bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4, int detail);
+
    void bezierVertex(PVector v2, PVector v3, PVector v4);
 
+   void bezierVertex(PVector v2, PVector v3, PVector v4, int detail);
+
    void bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4);
+
+   void bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4, int detail);
 
    void bezierVertexQuadratic(PVector control, PVector anchor2);
 
@@ -365,6 +371,8 @@ class PShape {
 
    void attribPosition(std::string_view name, float x, float y, float z=0.0, float w=0.0);
 };
+
+void bezierDetail(int detail);
 
 PVector fast_ellipse_point(const PVector &center, int index, float xradius, float yradius);
 PShape drawUntexturedFilledEllipse(float x, float y, float width, float height, color color, const PMatrix &transform);

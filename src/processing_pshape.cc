@@ -29,6 +29,15 @@
 const char *typeToTxt(int type);
 const char *kindToTxt(int kind);
 
+static int &bezier_detail() {
+   static int detail = 20;
+   return detail;
+}
+
+void bezierDetail(int detail) {
+   bezier_detail() = std::max(1, detail);
+}
+
 template <> struct fmt::formatter<PShapeImpl>;
 
 class PShapeImpl {
@@ -563,20 +572,37 @@ public:
 
    void bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4) {
       DEBUG_METHOD();
-      bezierVertex( x2, y2, 0, x3, y3, 0, x4, y4, 0);
+      bezierVertex( x2, y2, 0, x3, y3, 0, x4, y4, 0, bezier_detail());
+   }
+
+   void bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4, int detail) {
+      DEBUG_METHOD();
+      bezierVertex( x2, y2, 0, x3, y3, 0, x4, y4, 0, detail);
    }
 
    void bezierVertex(PVector v2, PVector v3, PVector v4) {
       DEBUG_METHOD();
-      bezierVertex( v2.x, v2.y, v2.z, v3.x, v3.y, v3.z, v4.x, v4.y, v4.z);
+      bezierVertex( v2.x, v2.y, v2.z, v3.x, v3.y, v3.z, v4.x, v4.y, v4.z, bezier_detail());
+   }
+
+   void bezierVertex(PVector v2, PVector v3, PVector v4, int detail) {
+      DEBUG_METHOD();
+      bezierVertex( v2.x, v2.y, v2.z, v3.x, v3.y, v3.z, v4.x, v4.y, v4.z, detail);
    }
 
    void bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4) {
       DEBUG_METHOD();
+      bezierVertex( x2, y2, z2, x3, y3, z3, x4, y4, z4, bezier_detail());
+   }
+
+   void bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4, int detail) {
+      DEBUG_METHOD();
       auto v = getVertex( getVertexCount() - 1 );
       float x1 = v.x;
       float y1 = v.y;
-      for (float t = 0.01; t <= 1; t += 0.01) {
+      int segments = std::max(1, detail);
+      for (int i = 1; i <= segments; ++i) {
+         float t = static_cast<float>(i) / segments;
          // Compute the Bezier curve points
          float x = bezierPointCubic( x1, x2, x3, x4, t );
          float y = bezierPointCubic( y1, y2, y3, y4, t );
@@ -589,7 +615,9 @@ public:
       auto v = getVertex( getVertexCount() - 1 );
        float anchor1_x = v.x;
        float anchor1_y = v.y;
-       for (float t = 0.01; t <= 1; t += 0.01) {
+       int segments = bezier_detail();
+       for (int i = 1; i <= segments; ++i) {
+          float t = static_cast<float>(i) / segments;
           // Compute the Bezier curve points
           float x = bezierPointQuadratic( anchor1_x, control.x, anchor2.x, t );
           float y = bezierPointQuadratic( anchor1_y, control.y, anchor2.y, t );
@@ -2420,14 +2448,26 @@ void PShape::bezierVertex(float x2, float y2, float x3, float y3, float x4, floa
    return impl->bezierVertex(x2,y2,x3,y3,x4,y4);
 }
 
+void PShape::bezierVertex(float x2, float y2, float x3, float y3, float x4, float y4, int detail){
+   return impl->bezierVertex(x2,y2,x3,y3,x4,y4,detail);
+}
+
 
 void PShape::bezierVertex(PVector v2, PVector v3, PVector v4){
    return impl->bezierVertex(v2,v3,v4);
 }
 
+void PShape::bezierVertex(PVector v2, PVector v3, PVector v4, int detail){
+   return impl->bezierVertex(v2,v3,v4,detail);
+}
+
 
 void PShape::bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4){
    return impl->bezierVertex(x2,y2,z2,x3,y3,z3,x4,y4,z4);
+}
+
+void PShape::bezierVertex(float x2, float y2, float z2, float x3, float y3, float z3, float x4, float y4, float z4, int detail){
+   return impl->bezierVertex(x2,y2,z2,x3,y3,z3,x4,y4,z4,detail);
 }
 
 
