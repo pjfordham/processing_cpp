@@ -73,6 +73,8 @@ public:
 
    int bezier_detail = 20;
 
+   float curve_tightness = 0.0F;
+
    flat_style_t default_style;
 
    PShape _shape;
@@ -259,6 +261,10 @@ public:
 
    void bezierDetail(int detail) {
       bezier_detail = std::max(1, detail);
+   }
+
+   void curveTightness(float alpha) {
+      curve_tightness = alpha;
    }
 
    void pushMatrix() {
@@ -865,6 +871,14 @@ public:
    void endShape(int type = OPEN) {
       _shape.endShape(type);
       shape( _shape );
+   }
+
+   void curveVertex(PVector c) {
+      _shape.curveVertex(c, curve_tightness);
+   }
+
+   void curveVertex(float x, float y) {
+      _shape.curveVertex(PVector{x, y, 0}, curve_tightness);
    }
 
    void rectMode(int mode){
@@ -1672,15 +1686,15 @@ void PGraphics::bezierVertex(float x2, float y2, float z2, float x3, float y3, f
 }
 
 void PGraphics::curveVertex( PVector c ) {
-   return impl->_shape.curveVertex(c);
+   return impl->curveVertex(c);
 }
 
 void PGraphics::curveVertex( float x, float y ) {
-   return impl->_shape.curveVertex(x,y);
+   return impl->curveVertex(x,y);
 }
 
 void PGraphics::curveTightness( float alpha ) {
-   return impl->_shape.curveTightness(alpha);
+   return impl->curveTightness(alpha);
 }
 
 void PGraphics::bezierDetail(int detail) {

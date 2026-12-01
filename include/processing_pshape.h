@@ -251,6 +251,8 @@ class PShape {
 
    void curveVertex(PVector c);
 
+   void curveVertex(PVector c, float tightness);
+
    void drawCurve();
 
    void curveVertex(float x, float y, float z);

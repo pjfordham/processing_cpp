@@ -635,6 +635,12 @@ public:
       curve_vertices.push_back(c);
    }
 
+   void curveVertex(PVector c, float tightness_) {
+      DEBUG_METHOD();
+      tightness = tightness_;
+      curve_vertices.push_back(c);
+   }
+
    void drawCurve() {
       DEBUG_METHOD();
       constexpr int segments = 50;
@@ -2483,6 +2489,10 @@ void PShape::curveTightness(float alpha){
 
 void PShape::curveVertex(PVector c){
    return impl->curveVertex(c);
+}
+
+void PShape::curveVertex(PVector c, float tightness){
+   return impl->curveVertex(c, tightness);
 }
 
 
