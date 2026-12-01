@@ -1281,16 +1281,30 @@ public:
       return ci;
    }
 
+   mutable size_t last_vertex_cmd = 0;
+   mutable int last_vertex_index = -1;
    PVector getVertex(int i) const {
       DEBUG_METHOD();
-      int j = 0;
-      for (const auto &cmd : cmds ) {
-         if (cmd.type ==  command_t::type_t::VERTEX ) {
-            if (j == i)
-               return {cmd.a,cmd.b, cmd.c};
-            j++;
-         }
-      }      return {};
+
+      if (i <= last_vertex_index) {
+          last_vertex_cmd = 0;
+          last_vertex_index = -1;
+      }
+
+      for (; last_vertex_cmd < cmds.size(); ++last_vertex_cmd) {
+          const auto &cmd = cmds[last_vertex_cmd];
+
+          if (cmd.type == command_t::type_t::VERTEX) {
+              ++last_vertex_index;
+
+              if (last_vertex_index == i) {
+                  ++last_vertex_cmd;
+                  return {cmd.a, cmd.b, cmd.c};
+              }
+          }
+      }
+
+      return {};
    }
 
    void setVertex(int i, PVector v) {
