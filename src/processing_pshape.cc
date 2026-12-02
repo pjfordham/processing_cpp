@@ -1101,6 +1101,14 @@ public:
 
     void _flatten(gl::batch_t_ptr batch, flat_style_t local_style, const sub_batch_factory_t &factory, bool circle)  {
 
+         // Each compile starts from a clean slate. Without this, a sub-batch
+         // that was populated by a previous compile but is not populated by
+         // this one (e.g. stroke turned off) would keep pointing at a VAO
+         // that no longer exists.
+         sub_batch_fill.reset();
+         sub_batch_stroke.reset();
+         sub_batch_normals.reset();
+
          factory.emplace( sub_batch_fill, *batch, ci, circle );
          gl::batch_t::sub_batch_t &sb = sub_batch_fill.value();
 
