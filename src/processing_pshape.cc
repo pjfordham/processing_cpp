@@ -1011,6 +1011,47 @@ public:
       }
    }
 
+   // True if this shape has any sub-batches from a previous compile. Used to
+   // gate the direct sub-batch draw path for shapes that are part of a
+   // compiled group but were not compiled themselves.
+   bool hasSubBatches() const {
+      DEBUG_METHOD();
+      return sub_batch_fill.has_value() ||
+             sub_batch_stroke.has_value() ||
+             sub_batch_normals.has_value();
+   }
+
+   // Draw this shape's existing sub-batches directly, without recompiling.
+   // Each sub-batch is drawn with this shape's own transform and texture.
+   // Returns the number of draw calls dispatched to the render thread.
+   int drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
+                       gl::scene_t scene, const gl::shader_t &shader,
+                       bool uses_textures, bool uses_circles ) {
+      DEBUG_METHOD();
+      auto local_transform = parent_transform * shape_matrix;
+      int calls = 0;
+      if (sub_batch_fill) {
+         gl::texture_t_ptr texture = gl::texture_t::blank();
+         if (style.texture_enabled && style.texture_enabled.value() &&
+             style.texture_img.value() != PImage::circle()) {
+            texture = style.texture_img.value().getTextureID();
+         }
+         calls += sub_batch_fill->draw( fb, local_transform.glm_data(), texture,
+                                        scene, shader, uses_textures, uses_circles );
+      }
+      if (sub_batch_stroke) {
+         calls += sub_batch_stroke->draw( fb, local_transform.glm_data(),
+                                          gl::texture_t::blank(), scene, shader,
+                                          uses_textures, uses_circles );
+      }
+      if (sub_batch_normals) {
+         calls += sub_batch_normals->draw( fb, local_transform.glm_data(),
+                                           gl::texture_t::blank(), scene, shader,
+                                           uses_textures, uses_circles );
+      }
+      return calls;
+   }
+
    gl::batch_t_ptr getCompiledBatch(const flat_style_t &global_style) {
       DEBUG_METHOD();
       flat_style_t local_style = style.resolve_style( global_style );
@@ -2794,6 +2835,17 @@ void PShape::setTint(color c){
 
 gl::batch_t_ptr PShape::getCompiledBatch(const flat_style_t &style) {
    return impl->getCompiledBatch(style);
+}
+
+bool PShape::hasSubBatches() const {
+   return impl->hasSubBatches();
+}
+
+int PShape::drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
+                            gl::scene_t scene, const gl::shader_t &shader,
+                            bool uses_textures, bool uses_circles ) {
+   return impl->drawSubBatches(fb, parent_transform, scene, shader,
+                               uses_textures, uses_circles);
 }
 
 void PShape::clearSubBatches() {

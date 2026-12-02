@@ -813,6 +813,15 @@ public:
          textures.reserve(65536);
          pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
          directDraw( local, std::move(m), std::move(textures), uses_textures, uses_circles );
+      } else if (pshape.hasSubBatches()) {
+         // Shape is part of a compiled group but not compiled itself. Draw its
+         // existing sub-batches directly instead of re-flattening.
+         flush();
+         draw_calls += frame.render( localFrame );
+         draw_calls += pshape.drawSubBatches( localFrame, t,
+                                              scene,
+                                              getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(),
+                                              batch_uses_textures, batch_uses_circles );
       } else {
          pshape.flatten_without_subbatches(batch, style, t, batch_uses_textures,
                                            batch_uses_circles);

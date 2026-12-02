@@ -340,6 +340,12 @@ class PShape {
 
    gl::batch_t_ptr getCompiledBatch(const flat_style_t &style);
 
+   bool hasSubBatches() const;
+
+   int drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
+                       gl::scene_t scene, const gl::shader_t &shader,
+                       bool uses_textures, bool uses_circles );
+
    style_t getStyle();
 
    gl::batch_t_ptr getBatch() ;
