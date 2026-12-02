@@ -1097,7 +1097,12 @@ public:
                                                    uses_textures,uses_circles);
          }
       } else {
-          clearParentCache();
+        // we need this becuase of the GetChild example. There-in we by a big
+        // group in setup, so it get compiled. In draw we draw the group but
+        // we change some sub shapes in the groups styles and redraw them
+        // individually. So we have to invlidated the parent becuase we're
+        // corrupting it's sub batches here by re writing the clearing. Mayeb we should use invalidteGroup instead?
+        invalidateGroup();
 
           bool circle = false;
           sub_batch_factory_t factory( local_style, kind, local_transform, circle );
