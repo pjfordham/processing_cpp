@@ -1253,6 +1253,13 @@ public:
             bool circle = kind == POINTS;
             factory.emplace( sub_batch_stroke, *batch, reservation, circle );
             draw_stroke( sub_batch_stroke.value(), local_style.stroke_end_cap, contour, extras, idx );
+            if (sub_batch_stroke->getVertexCount() != reservation) {
+               fmt::print(stderr,
+                          "stroke reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
+                          reservation, sub_batch_stroke->getVertexCount(),
+                          kindToTxt(kind), typeToTxt(type));
+               abort();
+            }
          }
  }
 
