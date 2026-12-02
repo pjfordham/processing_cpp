@@ -379,7 +379,11 @@ namespace gl {
             g.batch->bind();
             g.batch->_load();
             g.batch->draw( g.transforms, g.textures, g.uses_textures, g.uses_circles, g.scene.anyLights() );
-            g.batch->clear();
+            // Do NOT clear the batch here. A batch may be a PShape's cached
+            // batch, which the shape reuses across frames; clearing it would
+            // destroy the VAOs and leave the shape's sub-batches dangling.
+            // Transient batches are released when `geo` goes out of scope,
+            // and their VAO_t destructors enqueue the GL cleanup.
          }
       });
 
