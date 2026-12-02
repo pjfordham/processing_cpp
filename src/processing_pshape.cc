@@ -1249,7 +1249,10 @@ public:
             sub_batch_fill.reset();
          }
          if (stroke) {
-            draw_stroke( batch, local_style.stroke_end_cap, contour, extras, idx, factory );
+            int reservation = stroke_reservation( local_style.stroke_end_cap, contour, extras, idx );
+            bool circle = kind == POINTS;
+            factory.emplace( sub_batch_stroke, *batch, reservation, circle );
+            draw_stroke( sub_batch_stroke.value(), local_style.stroke_end_cap, contour, extras, idx );
          }
  }
 
@@ -1276,9 +1279,20 @@ public:
    }
 
    void draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory);
-   void draw_stroke( gl::batch_t_ptr batch, int strokeEndCap,
-                     const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx,
-                     const sub_batch_factory_t &factory);
+
+   // Compute the number of vertices draw_stroke() will emit for the current
+   // shape. Used to size the stroke sub-batch reservation. Depends only on
+   // kind/type/contour/extras/idx sizes, not on vertex positions.
+   int stroke_reservation( int strokeEndCap,
+                           const std::vector<int> &contour,
+                           const std::vector<vInfoExtra> &extras,
+                           const std::vector<unsigned short> &idx ) const;
+
+   // Emit stroke geometry into the supplied sub-batch. The caller is
+   // responsible for creating (or, in a future rewind path, reusing) the
+   // sub-batch with the reservation returned by stroke_reservation().
+   void draw_stroke( gl::batch_t::sub_batch_t &sb, int strokeEndCap,
+                     const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx );
 
    int getChildCount() const {
       DEBUG_METHOD();
@@ -1887,15 +1901,72 @@ void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batc
    }
 }
 
-void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
-                              int strokeEndCap, const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx,
-                              const sub_batch_factory_t &factory)  {
+int PShapeImpl::stroke_reservation( int strokeEndCap,
+                                    const std::vector<int> &contour,
+                                    const std::vector<vInfoExtra> &extras,
+                                    const std::vector<unsigned short> &idx ) const {
+   switch( kind ) {
+   case TRIANGLES_NOSTROKE:
+   case TRIANGLE_STRIP_NOSTROKE:
+      return 0;
+   case POINTS:
+      return 4 * extras.size();
+   case TRIANGLES:
+      return idx.size() > 0 ? idx.size() * 4 : extras.size() * 4;
+   case LINES:
+      return extras.size() * 2;
+   case POLYGON:
+   case CONVEX_POLYGON:
+   {
+      if (extras.size() > 2 ) {
+         if (type == OPEN_SKIP_FIRST_VERTEX_FOR_STROKE) {
+            return 4 + (extras.size() - 3) * 2;
+         } else {
+            if ( contour.empty() ) {
+               return 4 + (extras.size() - 2) * 2 + (type == CLOSE ? 2:0);
+            } else {
+               int res = 0;
+               if (contour[0] != 0) {
+                  res += 4 + (contour[0] - 2) * 2 + (type == CLOSE ? 2:0);
+               }
+               auto qq = contour;
+               qq.push_back(extras.size());
+               for ( int i = 0; i < qq.size() - 1; ++i ) {
+                  res += 4 + ((qq[i+1]-qq[i]) - 2) * 2 + (type == CLOSE ? 2:0);
+               }
+               return res;
+            }
+         }
+      } else if (extras.size() == 2) {
+         switch(strokeEndCap) {
+         case ROUND:    return 18;
+         case PROJECT:  return 4;
+         case SQUARE:   return 4;
+         default:       abort();
+         }
+      } else if (extras.size() == 1) {
+         return 4;
+      }
+      return 0;
+   }
+   case QUAD:
+   case QUADS:
+      return extras.size() * 4;
+   case QUAD_STRIP:
+      return (extras.size()-2) * 4 * 2;
+   case TRIANGLE_STRIP:
+      return (extras.size()-2) * 8 + 4;
+   case TRIANGLE_FAN:
+      return (extras.size()-1) * 4 * 3;
+   }
+   abort();
+   return 0;
+}
+
+void PShapeImpl::draw_stroke( gl::batch_t::sub_batch_t &sb,
+                              int strokeEndCap, const std::vector<int> &contour, const std::vector<vInfoExtra> &extras, const std::vector<unsigned short> &idx )  {
 
    DEBUG_METHOD();
-
-   auto emplace_stroke = [&](int reservation, bool circle) {
-      factory.emplace( sub_batch_stroke, *batch, reservation, circle );
-   };
 
    switch( kind ) {
    case TRIANGLES_NOSTROKE:
@@ -1904,9 +1975,8 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
       break;
    case POINTS:
    {
-      emplace_stroke( 4 * extras.size(), true );
       for (int i = 0; i< extras.size() ; ++i ) {
-         drawUntexturedFilledEllipse_sb( sub_batch_stroke.value(),
+         drawUntexturedFilledEllipse_sb( sb,
                                          extras[i].position.x, extras[i].position.y,
                                          extras[i].weight, extras[i].weight,
                                          extras[i].gl_stroke );
@@ -1918,7 +1988,6 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    {
       // TODO: Fix mitred lines to somehow work in 3D
       if (idx.size() > 0) {
-         emplace_stroke( idx.size() * 4, false );
          for (int i = 0; i < idx.size(); i+=3 ) {
             unsigned short i0 = idx[i];
             unsigned short i1 = idx[i+1];
@@ -1933,13 +2002,12 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             gl::color_t c1 = extras[i1].gl_stroke;
             gl::color_t c2 = extras[i2].gl_stroke;
 
-            drawLine(sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1 );
-            drawLine(sub_batch_stroke.value(), p1, p2, w1, w2, c1, c2 );
-            drawLine(sub_batch_stroke.value(), p2, p0, w2, w0, c2, c0 );
+            drawLine(sb, p0, p1, w0, w1, c0, c1 );
+            drawLine(sb, p1, p2, w1, w2, c1, c2 );
+            drawLine(sb, p2, p0, w2, w0, c2, c0 );
          }
          return;
       } else {
-         emplace_stroke( extras.size() * 4, false );
          for (int i = 0; i < extras.size(); i+=3 ) {
             PVector p0 = extras[i].position;
             PVector p1 = extras[i+1].position;
@@ -1951,16 +2019,15 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             gl::color_t c1 = extras[i+1].gl_stroke;
             gl::color_t c2 = extras[i+2].gl_stroke;
 
-            drawLine(sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1 );
-            drawLine(sub_batch_stroke.value(), p1, p2, w1, w2, c1, c2 );
-            drawLine(sub_batch_stroke.value(), p2, p0, w2, w0, c2, c0 );
+            drawLine(sb, p0, p1, w0, w1, c0, c1 );
+            drawLine(sb, p1, p2, w1, w2, c1, c2 );
+            drawLine(sb, p2, p0, w2, w0, c2, c0 );
          }
          return;
       }
    }
    case LINES:
    {
-      emplace_stroke( extras.size() * 2, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size(); i+=2 ) {
          PVector p0 = extras[i].position;
@@ -1969,7 +2036,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          float w1 = extras[i+1].weight;
          gl::color_t c0 = extras[i].gl_stroke;
          gl::color_t c1 = extras[i+1].gl_stroke;
-         drawLine(sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1 );
+         drawLine(sb, p0, p1, w0, w1, c0, c1 );
       }
       return;
    }
@@ -1978,33 +2045,20 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    {
       if (extras.size() > 2 ) {
          if (type == OPEN_SKIP_FIRST_VERTEX_FOR_STROKE) {
-            emplace_stroke( 4 + (extras.size() - 3) * 2, false );
-            drawLinePoly( sub_batch_stroke.value(), extras.size() - 1, extras.data()+1, false );
+            drawLinePoly( sb, extras.size() - 1, extras.data()+1, false );
             return;
          } else {
             if ( contour.empty() ) {
-               emplace_stroke( 4 + (extras.size() - 2) * 2 + (type == CLOSE ? 2:0), false );
-               drawLinePoly( sub_batch_stroke.value(), extras.size(), extras.data(), type == CLOSE );
+               drawLinePoly( sb, extras.size(), extras.data(), type == CLOSE );
                return;
             } else {
-               // TODO: Tidy up this hack to calculate the reservation size
-               int res = 0;
                if (contour[0] != 0) {
-                  res += 4 + (contour[0] - 2) * 2 + (type == CLOSE ? 2:0);
-               }
-               auto qq = contour;
-               qq.push_back(extras.size());
-               for ( int i = 0; i < qq.size() - 1; ++i ) {
-                  res += 4 + ((qq[i+1]-qq[i]) - 2) * 2 + (type == CLOSE ? 2:0);
-               }
-               emplace_stroke( res, false );
-               if (contour[0] != 0) {
-                  drawLinePoly( sub_batch_stroke.value(), contour[0], extras.data(), type == CLOSE);
+                  drawLinePoly( sb, contour[0], extras.data(), type == CLOSE);
                }
                auto q = contour;
                q.push_back(extras.size());
                for ( int i = 0; i < q.size() - 1; ++i ) {
-                  drawLinePoly( sub_batch_stroke.value(), q[i+1] - q[i], extras.data() + q[i], type == CLOSE );
+                  drawLinePoly( sb, q[i+1] - q[i], extras.data() + q[i], type == CLOSE );
                }
                return;
             }
@@ -2012,8 +2066,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
       } else if (extras.size() == 2) {
          switch(strokeEndCap) {
          case ROUND: {
-            emplace_stroke( 18, false );
-            drawRoundLine( sub_batch_stroke.value(),
+            drawRoundLine( sb,
                            extras[0].position, extras[1].position,
                            extras[0].weight, extras[1].weight,
                            extras[0].gl_stroke, extras[1].gl_stroke );
@@ -2021,8 +2074,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             return;
             break;
          case PROJECT: {
-            emplace_stroke( 4, false );
-            drawCappedLine( sub_batch_stroke.value(),
+            drawCappedLine( sb,
                             extras[0].position, extras[1].position,
                             extras[0].weight, extras[1].weight,
                             extras[0].gl_stroke, extras[1].gl_stroke );
@@ -2030,8 +2082,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          }
             break;
          case SQUARE: {
-            emplace_stroke( 4, false );
-            drawLine( sub_batch_stroke.value(),
+            drawLine( sb,
                       extras[0].position, extras[1].position,
                       extras[0].weight, extras[1].weight,
                       extras[0].gl_stroke, extras[1].gl_stroke );
@@ -2042,8 +2093,7 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
             abort();
          }
       } else if (extras.size() == 1) {
-         emplace_stroke( 4, false );
-         drawUntexturedFilledEllipse_sb(sub_batch_stroke.value(),
+         drawUntexturedFilledEllipse_sb(sb,
                                         extras[0].position.x, extras[0].position.y,
                                         extras[0].weight, extras[0].weight,
                                         extras[0].gl_stroke );
@@ -2054,7 +2104,6 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
    case QUAD:
    case QUADS:
    {
-      emplace_stroke( extras.size() * 4, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size(); i+=4 ) {
          PVector p0 = extras[i].position;
@@ -2070,17 +2119,16 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          gl::color_t c2 = extras[i+2].gl_stroke;
          gl::color_t c3 = extras[i+3].gl_stroke;
 
-         drawLine( sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1 );
-         drawLine( sub_batch_stroke.value(), p1, p2, w1, w2, c1, c2 );
-         drawLine( sub_batch_stroke.value(), p2, p3, w2, w3, c2, c3 );
-         drawLine( sub_batch_stroke.value(), p3, p0, w3, w0, c3, c0 );
+         drawLine( sb, p0, p1, w0, w1, c0, c1 );
+         drawLine( sb, p1, p2, w1, w2, c1, c2 );
+         drawLine( sb, p2, p3, w2, w3, c2, c3 );
+         drawLine( sb, p3, p0, w3, w0, c3, c0 );
       }
       return;
       break;
    }
    case QUAD_STRIP:
    {
-      emplace_stroke( (extras.size()-2) * 4 * 2, false );
       // TODO: Fix mitred lines to somehow work in 3D
       for (int i = 0; i < extras.size()-2; i+=2 ) {
          PVector p0 = extras[i+0].position;
@@ -2096,18 +2144,17 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          gl::color_t c2 = extras[i+2].gl_stroke;
          gl::color_t c3 = extras[i+3].gl_stroke;
 
-         drawLine( sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1 );
-         drawLine( sub_batch_stroke.value(), p1, p3, w1, w3, c1, c3 );
-         drawLine( sub_batch_stroke.value(), p3, p2, w3, w2, c3, c2 );
-         drawLine( sub_batch_stroke.value(), p2, p0, w2, w0, c2, c0 );
+         drawLine( sb, p0, p1, w0, w1, c0, c1 );
+         drawLine( sb, p1, p3, w1, w3, c1, c3 );
+         drawLine( sb, p3, p2, w3, w2, c3, c2 );
+         drawLine( sb, p2, p0, w2, w0, c2, c0 );
       }
       return;
       break;
    }
    case TRIANGLE_STRIP:
    {
-      emplace_stroke( (extras.size()-2) * 8 + 4, false );
-      drawLine(sub_batch_stroke.value(),
+      drawLine(sb,
                extras[0].position, extras[1].position,
                extras[0].weight, extras[1].weight,
                extras[0].gl_stroke, extras[1].gl_stroke);
@@ -2122,15 +2169,14 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          gl::color_t c1 = extras[i-1].gl_stroke;
          gl::color_t c2 = extras[i-0].gl_stroke;
 
-         drawLine(sub_batch_stroke.value(), p1, p2, w1, w2, c1, c2);
-         drawLine(sub_batch_stroke.value(), p2, p0, w2, w0, c2, c0);
+         drawLine(sb, p1, p2, w1, w2, c1, c2);
+         drawLine(sb, p2, p0, w2, w0, c2, c0);
       }
       return;
       break;
    }
    case TRIANGLE_FAN:
    {
-      emplace_stroke( (extras.size()-1) * 4 * 3, false );
       // TODO: Proper 3D miters for triangle fan edges
       int n = extras.size();
       if (n < 3) break;
@@ -2148,9 +2194,9 @@ void PShapeImpl::draw_stroke( gl::batch_t_ptr batch,
          gl::color_t c1 = extras[i + 1].gl_stroke;
 
          // Stroke outer edges of each triangle
-         drawLine(sub_batch_stroke.value(), center, p0, centerWeight, w0, centerColor, c0);
-         drawLine(sub_batch_stroke.value(), p0, p1, w0, w1, c0, c1);
-         drawLine(sub_batch_stroke.value(), p1, center, w1, centerWeight, c1, centerColor);
+         drawLine(sb, center, p0, centerWeight, w0, centerColor, c0);
+         drawLine(sb, p0, p1, w0, w1, c0, c1);
+         drawLine(sb, p1, center, w1, centerWeight, c1, centerColor);
       }
       return;
       break;
