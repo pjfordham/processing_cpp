@@ -1242,7 +1242,16 @@ public:
             }
 
             if (local_style.draw_normals) {
-               draw_normals(sb, batch, factory);
+               int reservation = normals_reservation( sb );
+               factory.emplace( sub_batch_normals, *batch, reservation, false );
+               draw_normals( sub_batch_normals.value(), sb );
+               if (sub_batch_normals->getVertexCount() != reservation) {
+                  fmt::print(stderr,
+                             "normals reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
+                             reservation, sub_batch_normals->getVertexCount(),
+                             kindToTxt(kind), typeToTxt(type));
+                  abort();
+               }
             }
          } else {
             sb.drop();
@@ -1285,7 +1294,15 @@ public:
       }
    }
 
-   void draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory);
+   // Compute the number of vertices draw_normals() will emit for the current
+   // shape. Depends only on the fill sub-batch's index count, not on vertex
+   // positions.
+   int normals_reservation( const gl::batch_t::sub_batch_t &sb ) const;
+
+   // Emit normal-indicator geometry into the supplied sub-batch. The caller is
+   // responsible for creating (or, in a future rewind path, reusing) the
+   // sub-batch with the reservation returned by normals_reservation().
+   void draw_normals( gl::batch_t::sub_batch_t &ssb, const gl::batch_t::sub_batch_t &sb );
 
    // Compute the number of vertices draw_stroke() will emit for the current
    // shape. Used to size the stroke sub-batch reservation. Depends only on
@@ -1863,17 +1880,30 @@ void drawTriangleNormal(gl::batch_t::sub_batch_t &ssb, const gl::vertex_t &p0, c
    drawLine(ssb, pos, pos + length * n, length/10.0f,length/10.0f,GL_RED,GL_RED);
 }
 
-void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory) {
-   DEBUG_METHOD();
-
-   // Nothing to draw if there are no triangles to derive normals from.
-   if (sb.getIndexCount() == 0) {
-      sub_batch_normals.reset();
-      return;
+int PShapeImpl::normals_reservation( const gl::batch_t::sub_batch_t &sb ) const {
+   switch( kind ) {
+   case TRIANGLE_STRIP_NOSTROKE:
+   case TRIANGLES_NOSTROKE:
+   case TRIANGLES:
+   case TRIANGLE_STRIP:
+   case QUAD_STRIP:
+   case QUAD:
+   case QUADS:
+   case POLYGON:
+   case CONVEX_POLYGON:
+   case TRIANGLE_FAN:
+      return 4 * (sb.getIndexCount() / 3);
+   case POINTS:
+   case LINES:
+      return 0;
+   default:
+      abort();
    }
+   return 0;
+}
 
-   factory.emplace( sub_batch_normals, *batch, 4 * (sb.getIndexCount() / 3), false );
-   auto &ssb = sub_batch_normals.value();
+void PShapeImpl::draw_normals( gl::batch_t::sub_batch_t &ssb, const gl::batch_t::sub_batch_t &sb ) {
+   DEBUG_METHOD();
 
    switch( kind ) {
    case TRIANGLE_STRIP_NOSTROKE:
@@ -1898,13 +1928,6 @@ void PShapeImpl::draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batc
    default:
       abort();
       break;
-   }
-
-   // If nothing was actually written, drop the sub-batch so it doesn't
-   // contribute an empty transform/texture slot.
-   if (sub_batch_normals && sub_batch_normals->getVertexCount() == 0) {
-      sub_batch_normals->drop();
-      sub_batch_normals.reset();
    }
 }
 

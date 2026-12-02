@@ -177,7 +177,15 @@ namespace gl {
             return (*_vertices)[ (*_indices)[index + i] ];
          }
 
+         const vertex_t &verticesByIndex(int i) const {
+            return (*_vertices)[ (*_indices)[index + i] ];
+         }
+
          vertex_t &vertices(int i) {
+            return (*_vertices)[ vertex + i ];
+         }
+
+         const vertex_t &vertices(int i) const {
             return (*_vertices)[ vertex + i ];
          }
 
