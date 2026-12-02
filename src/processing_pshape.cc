@@ -2353,10 +2353,6 @@ const PMatrix &PShape::getShapeMatrix() {
    return impl->getShapeMatrix();
 }
 
-void PShape::clearParentCache() {
-   impl->invalidateGroup();
-}
-
 void PShape::addChild( const PShape &shape ) {
    shape.impl->setParent( *this );
    return impl->addChild( shape );

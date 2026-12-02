@@ -147,8 +147,6 @@ class PShape {
 
    void addChild( const PShape &shape );
 
-   void clearParentCache();
-   
    PShape getChild( int i );
 
    PShape getChild( std::string_view i );
