@@ -264,9 +264,11 @@ namespace gl {
       void background(color_t b);
       void add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles);
       void clear();
+      // Returns the number of draw calls dispatched to the render thread.
       int render(framebuffer_t &fb);
    };
 
+   // Returns the number of draw calls dispatched to the render thread.
    int renderDirect( framebuffer_t &fb, batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
 
 } // namespace gl

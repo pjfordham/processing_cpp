@@ -9,6 +9,7 @@
 #include "processing_profile.h"
 #include "processing_task_queue.h"
 #include "processing_psurface.h"
+#include "processing_opengl.h"
 #include "processing_opengl_texture.h"
 
 int setFrameRate = 60;

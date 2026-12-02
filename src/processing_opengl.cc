@@ -333,7 +333,6 @@ namespace gl {
          batch->bind(); // Bind each VAO to the shader uniforms and attributes
          batch->draw( transforms, textures, uses_textures, uses_circles, scene.anyLights() ); // Upload matrices and bind relevant textures to texture units, and issue draw call
       } );
-
       // So somehwere in here we need to make sure we copy the VAOs before we submit them to the
       // renderThread in case we update them before the renderThread runs. This can happen inside
       // a single frame if we draw the same saved batch with different transforms, or use setVertex etc.
