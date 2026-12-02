@@ -1067,9 +1067,8 @@ public:
 
           bool circle = false;
           sub_batch_factory_t factory( local_style, kind, local_transform, circle );
-          factory.emplace( sub_batch_fill, *batch, ci, circle );
 
-          _flatten(sub_batch_fill.value(), batch, local_style, factory);
+          _flatten(batch, local_style, factory, circle);
 
           uses_textures = uses_textures || factory.uses_textures;
           uses_circles = uses_circles || factory.uses_circles;
@@ -1077,7 +1076,10 @@ public:
        }
     }
 
-    void _flatten(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, flat_style_t local_style, const sub_batch_factory_t &factory)  {
+    void _flatten(gl::batch_t_ptr batch, flat_style_t local_style, const sub_batch_factory_t &factory, bool circle)  {
+
+         factory.emplace( sub_batch_fill, *batch, ci, circle );
+         gl::batch_t::sub_batch_t &sb = sub_batch_fill.value();
 
          std::vector<int> contour; // TODO: reserve amount for this.
          std::vector<vInfoExtra> extras;
@@ -1292,9 +1294,8 @@ public:
       } else {
          bool circle = kind == POINTS || (local_style.texture_enabled && local_style.texture_img == PImage::circle());
          sub_batch_factory_t factory;
-         factory.emplace( sub_batch_fill, *batch, ci, circle );
 
-         _flatten(sub_batch_fill.value(), batch, local_style, factory);
+         _flatten(batch, local_style, factory, circle);
       }
    }
 
