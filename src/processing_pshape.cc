@@ -261,8 +261,21 @@ public:
       if (parent.impl) {
          parent.impl->invalidateGroup();
       } else {
-         clearSubBatches();
-         cached_batch.reset();
+         invalidateTree();
+      }
+   }
+
+   // Recursively clear the cached batch and all sub-batches on this shape
+   // and every descendant. Used by invalidateGroup() once we've walked up
+   // to the top of the group.
+   void invalidateTree() {
+      DEBUG_METHOD();
+      cached_batch.reset();
+      sub_batch_fill.reset();
+      sub_batch_stroke.reset();
+      sub_batch_normals.reset();
+      for (auto &&child : children) {
+         child.impl->invalidateTree();
       }
    }
 
