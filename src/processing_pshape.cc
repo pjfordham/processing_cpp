@@ -1243,14 +1243,16 @@ public:
 
             if (local_style.draw_normals) {
                int reservation = normals_reservation( sb );
-               factory.emplace( sub_batch_normals, *batch, reservation, false );
-               draw_normals( sub_batch_normals.value(), sb );
-               if (sub_batch_normals->getVertexCount() != reservation) {
-                  fmt::print(stderr,
-                             "normals reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
-                             reservation, sub_batch_normals->getVertexCount(),
-                             kindToTxt(kind), typeToTxt(type));
-                  abort();
+               if (reservation > 0) {
+                  factory.emplace( sub_batch_normals, *batch, reservation, false );
+                  draw_normals( sub_batch_normals.value(), sb );
+                  if (sub_batch_normals->getVertexCount() != reservation) {
+                     fmt::print(stderr,
+                                "normals reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
+                                reservation, sub_batch_normals->getVertexCount(),
+                                kindToTxt(kind), typeToTxt(type));
+                     abort();
+                  }
                }
             }
          } else {
@@ -1259,15 +1261,17 @@ public:
          }
          if (stroke) {
             int reservation = stroke_reservation( local_style.stroke_end_cap, contour, extras, idx );
-            bool circle = kind == POINTS;
-            factory.emplace( sub_batch_stroke, *batch, reservation, circle );
-            draw_stroke( sub_batch_stroke.value(), local_style.stroke_end_cap, contour, extras, idx );
-            if (sub_batch_stroke->getVertexCount() != reservation) {
-               fmt::print(stderr,
-                          "stroke reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
-                          reservation, sub_batch_stroke->getVertexCount(),
-                          kindToTxt(kind), typeToTxt(type));
-               abort();
+            if (reservation > 0) {
+               bool circle = kind == POINTS;
+               factory.emplace( sub_batch_stroke, *batch, reservation, circle );
+               draw_stroke( sub_batch_stroke.value(), local_style.stroke_end_cap, contour, extras, idx );
+               if (sub_batch_stroke->getVertexCount() != reservation) {
+                  fmt::print(stderr,
+                             "stroke reservation mismatch: reserved {} but generated {} (kind={} type={})\n",
+                             reservation, sub_batch_stroke->getVertexCount(),
+                             kindToTxt(kind), typeToTxt(type));
+                  abort();
+               }
             }
          }
  }
