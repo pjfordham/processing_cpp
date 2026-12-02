@@ -251,6 +251,21 @@ public:
       }
    }
 
+   // Walk up to the top of the shape group and invalidate the cached batch
+   // and all sub-batches for every shape in the group. Used when geometry
+   // changes in a way that requires a full recompile.
+   void invalidateGroup() {
+      DEBUG_METHOD();
+      if (parent.impl.get() == this)
+         abort();
+      if (parent.impl) {
+         parent.impl->invalidateGroup();
+      } else {
+         clearSubBatches();
+         cached_batch.reset();
+      }
+   }
+
    void addChild( PShape shape ) {
       DEBUG_METHOD();
       children.push_back( shape );
@@ -1364,6 +1379,11 @@ public:
       if (sub_batch_fill) {
          sub_batch_fill->vertices(i).position = v;
          sub_batch_fill->reload();
+      }
+      // If this vertex is part of a drawn stroke, the stroke geometry must be
+      // regenerated, so invalidate the whole group's compiled batch.
+      if (sub_batch_stroke) {
+         invalidateGroup();
       }
       int j = 0;
       for (auto &cmd : cmds ) {
