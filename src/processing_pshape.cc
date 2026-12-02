@@ -1307,7 +1307,7 @@ public:
    // Emit normal-indicator geometry into the supplied sub-batch. The caller is
    // responsible for creating (or, in a future rewind path, reusing) the
    // sub-batch with the reservation returned by normals_reservation().
-   void draw_normals( gl::batch_t::sub_batch_t &ssb, gl::batch_t::sub_batch_t &sb );
+   void draw_normals( gl::batch_t::sub_batch_t &ssb, const gl::batch_t::sub_batch_t &sb );
 
    // Compute the number of vertices draw_stroke() will emit for the current
    // shape. Used to size the stroke sub-batch reservation. Depends only on
@@ -1907,7 +1907,7 @@ int PShapeImpl::normals_reservation( const gl::batch_t::sub_batch_t &sb ) const 
    return 0;
 }
 
-void PShapeImpl::draw_normals( gl::batch_t::sub_batch_t &ssb, gl::batch_t::sub_batch_t &sb ) {
+void PShapeImpl::draw_normals( gl::batch_t::sub_batch_t &ssb, const gl::batch_t::sub_batch_t &sb ) {
    DEBUG_METHOD();
 
    switch( kind ) {
