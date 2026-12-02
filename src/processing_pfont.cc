@@ -140,7 +140,19 @@ static PShape buildPShapeFromFace(FT_Face face, char c) {
 
 
 static void search_directory(const std::string& path, const std::string& suffix) {
-   for (const auto& entry : std::filesystem::recursive_directory_iterator(path)) {
+   // The directory is optional (e.g. the user-supplied "data" folder may not
+   // exist). Use the non-throwing iterator overload so a missing or
+   // unreadable directory is skipped instead of throwing.
+   std::error_code ec;
+   std::filesystem::recursive_directory_iterator it(path, ec), end;
+   if (ec) {
+      return;
+   }
+   for (; it != end; it.increment(ec)) {
+      if (ec) {
+         break;
+      }
+      const auto& entry = *it;
       if (!entry.is_directory() && entry.path().extension() == suffix) {
          fontFileMap[entry.path().filename().string()] = entry.path().string();
       }
