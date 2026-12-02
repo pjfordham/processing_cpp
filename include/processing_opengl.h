@@ -91,6 +91,7 @@ namespace gl {
    };
 
    class VAO_t;
+   class framebuffer_t;
 
    struct range_t {
       int vao, start, size;
@@ -237,6 +238,13 @@ namespace gl {
          }
 
          void drop();
+
+         // Draw just this sub-batch with the given transform and texture.
+         // Binds the framebuffer, shader, scene and owning batch, then issues
+         // a single draw call for this sub-batch's VAO. Returns the number of
+         // draw calls dispatched to the render thread (always 1).
+         int draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
+                   scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
       };
 
       void setup( const shader_t &shader );
@@ -247,6 +255,9 @@ namespace gl {
       void reload(const sub_batch_t &s);
       void bind();
       void draw( const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights);
+      // Draw a single VAO with the supplied transforms/textures. Used by the
+      // single-sub-batch render path.
+      void drawVAO( int vao, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights );
       void clear();
 
       void reserve(int count, bool circle, bool shared);
@@ -254,7 +265,6 @@ namespace gl {
 
    typedef std::shared_ptr<batch_t>  batch_t_ptr;
 
-   class framebuffer_t;
    class frame_t {
       struct geometry_t {
          batch_t_ptr batch;

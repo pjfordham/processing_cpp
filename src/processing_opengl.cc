@@ -554,6 +554,30 @@ namespace gl {
       } );
    }
 
+   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
+                                   scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
+      batch_t &b = batch;
+      renderThread.enqueue( [&fb, &shader, &b, vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
+         fb.bind();
+
+         shader.bind();
+         shader.set_uniforms();
+
+         scene.setup( shader );
+         scene.set();
+
+         b.setup( shader );
+         b.bind();
+
+         // Draw only this sub-batch's VAO, with a single transform/texture
+         // rather than the batch's full slot lists.
+         std::vector<glm::mat4> transforms{ transform };
+         std::vector<gl::texture_t_ptr> textures{ texture };
+         b.drawVAO( vao, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
+      } );
+      return 1;
+   }
+
    void VAO_t::debugPrint() const {
       fmt::print("Vertices: {}\n", vertices.size() );
       for ( int i = 0; i < vertices.size(); ++i ) {
@@ -563,6 +587,40 @@ namespace gl {
       for ( int i = 0; i < indices.size(); i+=3 ) {
          fmt::print("{},{},{} ", indices[i], indices[i+1], indices[i+2]);
       }
+   }
+
+   void batch_t::drawVAO( int vao_index, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
+      auto &vao = vaos[vao_index];
+
+      if (vao->indices.empty()) {
+         return;
+      }
+
+      Mmatrix.set( transforms );
+
+      if (uses_textures || uses_circles || uses_lights) {
+         std::vector<glm::mat3> normals;
+         normals.reserve(transforms.size());
+         for ( const auto &t : transforms ) {
+            normals.emplace_back(glm::transpose(glm::inverse(t)));
+         }
+         Nmatrix.set( normals );
+
+         std::vector<glm::vec2> textureOffsets(16);
+         int k = 0;
+         for (const auto &img : textures) {
+            if (img != texture_t::circle()) {
+               if (k >= static_cast<int>(textureOffsets.size())) {
+                  break;
+               }
+               glActiveTexture(GL_TEXTURE0 + k);
+               textureOffsets[k++] = glm::vec2(1.0 / img->get_width(), 1.0 / img->get_height());
+               img->_bind();
+            }
+         }
+         TexOffset.set(textureOffsets);
+      }
+      vao->draw();
    }
 
    void batch_t::draw(const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
