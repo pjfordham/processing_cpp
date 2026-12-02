@@ -237,20 +237,6 @@ public:
       DEBUG_METHOD();
    }
 
-   void clearParentCache() {
-      DEBUG_METHOD();
-      if (parent.impl.get() == this)
-         abort();
-      if (parent.impl) {
-        parent.impl->clearParentCache();
-      } else {
-         cached_batch.reset();
-         sub_batch_fill.reset();
-         sub_batch_stroke.reset();
-         sub_batch_normals.reset();
-      }
-   }
-
    // Walk up to the top of the shape group and invalidate the cached batch
    // and all sub-batches for every shape in the group. Used when geometry
    // changes in a way that requires a full recompile.
@@ -1083,6 +1069,12 @@ public:
                                    bool &uses_circles ) {
       DEBUG_METHOD();
 
+      // Invalidate the whole group once at the top of the tree, not once per
+      // leaf. Doing it per-leaf is O(n^2) for a group of n shapes.
+      if (!parent.impl) {
+         invalidateTree();
+      }
+
       // Resolve accumulated style and transforms
       flat_style_t local_style = style.resolve_style( parent_style );
       auto local_transform = parent_transform * shape_matrix;
@@ -1097,13 +1089,6 @@ public:
                                                    uses_textures,uses_circles);
          }
       } else {
-        // we need this becuase of the GetChild example. There-in we by a big
-        // group in setup, so it get compiled. In draw we draw the group but
-        // we change some sub shapes in the groups styles and redraw them
-        // individually. So we have to invlidated the parent becuase we're
-        // corrupting it's sub batches here by re writing the clearing. Mayeb we should use invalidteGroup instead?
-        invalidateGroup();
-
           bool circle = false;
           sub_batch_factory_t factory( local_style, kind, local_transform, circle );
 
@@ -1111,7 +1096,6 @@ public:
 
           uses_textures = uses_textures || factory.uses_textures;
           uses_circles = uses_circles || factory.uses_circles;
-          clearSubBatches();
        }
     }
 
@@ -2370,7 +2354,7 @@ const PMatrix &PShape::getShapeMatrix() {
 }
 
 void PShape::clearParentCache() {
-   impl->clearParentCache();
+   impl->invalidateGroup();
 }
 
 void PShape::addChild( const PShape &shape ) {
