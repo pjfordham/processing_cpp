@@ -68,8 +68,6 @@ private:
    PShape parent;
    std::vector<PShape> children;
 
-   bool dirty = true;
-
    int type = OPEN;
    float tightness = 0.0F;
    std::vector<PVector> curve_vertices;
@@ -203,7 +201,6 @@ public:
       std::swap(id,other.id);
       std::swap(parent, other.parent);
       std::swap(children, other.children);
-      std::swap(dirty,other.dirty);
       std::swap(type,other.type);
       std::swap(tightness,other.tightness);
       std::swap(curve_vertices,other.curve_vertices);
@@ -254,29 +251,13 @@ public:
       }
    }
 
-   void setParentDirty() {
-      DEBUG_METHOD();
-      if (parent.impl.get() == this)
-         abort();
-      if (parent.impl)
-         parent.impl->setDirty();
-   }
-
-   void setDirty() {
-      DEBUG_METHOD();
-      dirty = true;
-      setParentDirty();
-   }
-
    void addChild( PShape shape ) {
       DEBUG_METHOD();
-      setDirty();
       children.push_back( shape );
    }
 
    void addChild( const PShapeImpl &shape ) {
       DEBUG_METHOD();
-      setDirty();
       children.push_back( PShape{std::make_shared<PShapeImpl>(shape), false} );
    }
 
@@ -317,7 +298,6 @@ public:
 
    void clear() {
       DEBUG_METHOD();
-      setDirty();
       ci = 0;
       qi = 0;
       cmds.clear();
@@ -940,9 +920,6 @@ public:
 
    void setStrokeWeight(float w) {
       DEBUG_METHOD();
-      if (sub_batch_stroke) {
-         setDirty();
-      }
       strokeWeight(w);
       for ( auto &cmd : cmds) {
          if (cmd.type == command_t::type_t::STROKE_WEIGHT) {
@@ -1093,7 +1070,6 @@ public:
           factory.emplace( sub_batch_fill, *batch, ci, circle );
 
           _flatten(sub_batch_fill.value(), batch, local_style, factory);
-          dirty = false;
 
           uses_textures = uses_textures || factory.uses_textures;
           uses_circles = uses_circles || factory.uses_circles;
@@ -1297,7 +1273,6 @@ public:
 
          _flatten(sub_batch_fill.value(), batch, local_style, factory);
       }
-      dirty = false;
    }
 
    void draw_normals(gl::batch_t::sub_batch_t &sb, gl::batch_t_ptr batch, const sub_batch_factory_t &factory);
@@ -1346,9 +1321,6 @@ public:
       if (sub_batch_fill) {
          sub_batch_fill->vertices(i).position = v;
          sub_batch_fill->reload();
-      }
-      if (sub_batch_stroke) {
-         setDirty();
       }
       int j = 0;
       for (auto &cmd : cmds ) {
