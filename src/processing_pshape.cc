@@ -948,6 +948,12 @@ public:
 
    void setStrokeWeight(float w) {
       DEBUG_METHOD();
+      // Stroke vertex positions are baked from the weight at flatten time, so
+      // this cannot be updated in place. Invalidate the group so the stroke
+      // geometry is regenerated on the next compile.
+      if (sub_batch_stroke) {
+         invalidateGroup();
+      }
       strokeWeight(w);
       for ( auto &cmd : cmds) {
          if (cmd.type == command_t::type_t::STROKE_WEIGHT) {
