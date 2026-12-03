@@ -88,7 +88,9 @@ void draw()  {
 
   scale(50);
 
-  shape(cubes);
+  shape(cube);
+  shape(cube1);
+  shape(cube2);
 
   popMatrix();
 }

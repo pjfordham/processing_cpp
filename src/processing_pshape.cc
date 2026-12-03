@@ -1083,32 +1083,6 @@ public:
    //                               uses_circles || acc_uses_circles );
    // }
 
-   // Draw this shape's existing sub-batches using transform/texture lists that
-   // the caller has already accumulated for the whole group. This avoids the
-   // O(N) tree walk per shape that drawSubBatches() performs, turning an
-   // O(N^2) per-frame cost into O(N) when drawing many shapes from one group.
-   int drawSubBatchesWith( gl::framebuffer_t &fb,
-                           const std::vector<glm::mat4> &transforms,
-                           const std::vector<gl::texture_t_ptr> &textures,
-                           gl::scene_t scene, const gl::shader_t &shader,
-                           bool uses_textures, bool uses_circles ) {
-      DEBUG_METHOD();
-      int calls = 0;
-      if (sub_batch_fill) {
-         calls += sub_batch_fill->draw( fb, transforms, textures,
-                                        scene, shader, uses_textures, uses_circles );
-      }
-      if (sub_batch_stroke) {
-         calls += sub_batch_stroke->draw( fb, transforms, textures,
-                                          scene, shader, uses_textures, uses_circles );
-      }
-      if (sub_batch_normals) {
-         calls += sub_batch_normals->draw( fb, transforms, textures,
-                                           scene, shader, uses_textures, uses_circles );
-      }
-      return calls;
-   }
-
     gl::batch_t_ptr getCompiledParentBatch(const flat_style_t &global_style) {
       DEBUG_METHOD();
       if (parent.impl.get() == this)
@@ -2919,15 +2893,6 @@ bool PShape::hasSubBatches() const {
 //    return impl->drawSubBatches(fb, parent_transform, scene, shader,
 //                                uses_textures, uses_circles);
 // }
-
-int PShape::drawSubBatchesWith( gl::framebuffer_t &fb,
-                                const std::vector<glm::mat4> &transforms,
-                                const std::vector<gl::texture_t_ptr> &textures,
-                                gl::scene_t scene, const gl::shader_t &shader,
-                                bool uses_textures, bool uses_circles ) {
-   return impl->drawSubBatchesWith(fb, transforms, textures, scene, shader,
-                                   uses_textures, uses_circles);
-}
 
 int PShape::render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
                            std::vector<glm::mat4> &&transforms,
