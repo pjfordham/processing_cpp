@@ -554,8 +554,16 @@ namespace gl {
       } );
    }
 
+   void batch_t::sub_batch_t::debugPrint() const {
+      fmt::print("sub_batch_t: vao={} vertex={} index={} vertex_count={} index_count={} "
+                 "trID={} txID={} reservation={} shared={}\n",
+                 vao, vertex, index, vertex_count, index_count,
+                 trID, txID, reservation, shared_);
+   }
+
    int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
+      debugPrint();
       renderThread.enqueue( [&fb, &shader, b = batch.shared_from_this(), vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 

@@ -239,6 +239,9 @@ namespace gl {
 
          void drop();
 
+         // Print the state of this sub-batch for debugging.
+         void debugPrint() const;
+
          // Draw just this sub-batch with the given transform and texture.
          // Binds the framebuffer, shader, scene and owning batch, then issues
          // a single draw call for this sub-batch's VAO. Returns the number of
