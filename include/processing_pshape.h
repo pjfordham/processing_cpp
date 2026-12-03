@@ -340,6 +340,8 @@ class PShape {
 
    gl::batch_t_ptr getCompiledBatch(const flat_style_t &style);
 
+   gl::batch_t_ptr getCompiledParentBatch(const flat_style_t &style);
+
    // Compile this shape (and its children, if it's a group) against the
    // default style, without drawing it. Used to pre-populate a group's
    // cached batch and its leaves' sub-batches so that subsequent direct

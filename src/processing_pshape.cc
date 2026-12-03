@@ -2848,6 +2848,10 @@ gl::batch_t_ptr PShape::getCompiledBatch(const flat_style_t &style) {
    return impl->getCompiledBatch(style);
 }
 
+gl::batch_t_ptr PShape::getCompiledParentBatch(const flat_style_t &style) {
+   return impl->getCompiledParentBatch(style);
+}
+
 bool PShape::hasSubBatches() const {
    return impl->hasSubBatches();
 }
