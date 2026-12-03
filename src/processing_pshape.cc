@@ -119,7 +119,7 @@ private:
       }
 
       void emplace(std::optional<gl::batch_t::sub_batch_t> &slot,
-                   gl::batch_t &batch, int reservation, bool circle) const {
+                   gl::batch_t_ptr batch, int reservation, bool circle) const {
          if (shared) {
             slot.emplace( batch, reservation, circle, transform, texture );
          } else {
@@ -1150,7 +1150,7 @@ public:
          sub_batch_stroke.reset();
          sub_batch_normals.reset();
 
-         factory.emplace( sub_batch_fill, *batch, ci, circle );
+         factory.emplace( sub_batch_fill, batch, ci, circle );
          gl::batch_t::sub_batch_t &sb = sub_batch_fill.value();
 
          std::vector<int> contour; // TODO: reserve amount for this.
@@ -1318,7 +1318,7 @@ public:
             if (local_style.draw_normals) {
                int reservation = normals_reservation( sb );
                if (reservation > 0) {
-                  factory.emplace( sub_batch_normals, *batch, reservation, false );
+                  factory.emplace( sub_batch_normals, batch, reservation, false );
                   draw_normals( sub_batch_normals.value(), sb );
                   if (sub_batch_normals->getVertexCount() != reservation) {
                      fmt::print(stderr,
@@ -1337,7 +1337,7 @@ public:
             int reservation = stroke_reservation( local_style.stroke_end_cap, contour, extras, idx );
             if (reservation > 0) {
                bool circle = kind == POINTS;
-               factory.emplace( sub_batch_stroke, *batch, reservation, circle );
+               factory.emplace( sub_batch_stroke, batch, reservation, circle );
                draw_stroke( sub_batch_stroke.value(), local_style.stroke_end_cap, contour, extras, idx );
                if (sub_batch_stroke->getVertexCount() != reservation) {
                   fmt::print(stderr,

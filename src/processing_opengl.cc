@@ -479,7 +479,7 @@ namespace gl {
       (*_vertices).erase( (*_vertices).end() - vertex_count, (*_vertices).end());
       // Use the VAO this sub-batch was created in, not vaos.back(), which may
       // have changed if reserve() pushed a new VAO in the meantime.
-      auto &cvao = *batch.vaos[vao];
+      auto &cvao = *batch->vaos[vao];
       if (!shared_) {
          // Legacy path: counters must stay in sync with the flat
          // transforms/textures vectors populated by
@@ -494,48 +494,48 @@ namespace gl {
       reservation = 0; // Supresss warning message about wrong reservation.
    }
 
-   batch_t::sub_batch_t::sub_batch_t(batch_t &batch_, int reservation_, bool circle,
+   batch_t::sub_batch_t::sub_batch_t(batch_t_ptr batch_, int reservation_, bool circle,
                                      const glm::mat4 &transform, const texture_t_ptr &texture)
       : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
         shared_(true) {
 
-      batch.reserve(reservation, circle, true);
+      batch->reserve(reservation, circle, true);
 
       if (circle) {
          txID = -1;
       } else {
-         txID = batch.vaos.back()->add_texture(texture);
+         txID = batch->vaos.back()->add_texture(texture);
       }
 
-      trID = batch.vaos.back()->add_transform(transform);
-      vao = (int)batch.vaos.size() - 1;
+      trID = batch->vaos.back()->add_transform(transform);
+      vao = (int)batch->vaos.size() - 1;
 
-      auto &cvao = *batch.vaos.back();
+      auto &cvao = *batch->vaos.back();
       vertex = (int)cvao.vertices.size();
       index = (int)cvao.indices.size();
       _vertices = &(cvao.vertices);
       _indices = &(cvao.indices);
    }
 
-   batch_t::sub_batch_t::sub_batch_t(batch_t &batch_, int reservation_, bool circle)
+   batch_t::sub_batch_t::sub_batch_t(batch_t_ptr batch_, int reservation_, bool circle)
       : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
         shared_(false) {
 
       // handle circle
-      batch.reserve(reservation, circle, false);
+      batch->reserve(reservation, circle, false);
 
       if (circle) {
          txID = -1;
       } else {
-         batch.vaos.back()->textures++;
-         txID = batch.vaos.back()->textures - 1;
+         batch->vaos.back()->textures++;
+         txID = batch->vaos.back()->textures - 1;
       }
 
-      batch.vaos.back()->transforms++;
-      trID = batch.vaos.back()->transforms - 1;
-      vao = (int)batch.vaos.size() - 1;
+      batch->vaos.back()->transforms++;
+      trID = batch->vaos.back()->transforms - 1;
+      vao = (int)batch->vaos.size() - 1;
 
-      auto &cvao = *batch.vaos.back();
+      auto &cvao = *batch->vaos.back();
       vertex = (int)cvao.vertices.size();
       index = (int)cvao.indices.size();
       _vertices = &(cvao.vertices);
@@ -544,7 +544,7 @@ namespace gl {
    }
 
    void batch_t::sub_batch_t::upload() const {
-      renderThread.enqueue( [self = *this, batch = batch.shared_from_this() ] {
+      renderThread.enqueue( [self = *this, batch = batch ] {
          auto &it = batch->vaos[ self.vao ];
          it->bind_buffers();
          glBufferSubData(GL_ARRAY_BUFFER, self.vertex * sizeof(vertex_t),
@@ -564,7 +564,7 @@ namespace gl {
    int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
       debugPrint();
-      renderThread.enqueue( [&fb, &shader, b = batch.shared_from_this(), vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
+      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 
          shader.bind();

@@ -137,14 +137,18 @@ namespace gl {
          int trID;
          int txID;
          int reservation;
-         batch_t &batch;
+         // Hold a shared_ptr so the owning batch stays alive as long as any
+         // sub-batch references it. Sub-batches can outlive the transient
+         // batch they were created against (e.g. when a group is drawn via
+         // drawSubBatches), so a raw reference would dangle.
+         batch_t_ptr batch;
          // Captured at construction time so drop() doesn't have to re-derive
          // which path this sub-batch belongs to.
          bool shared_ = false;
 
          public:
-         sub_batch_t(batch_t &batch, int reservation, bool circle);
-         sub_batch_t(batch_t &batch, int reservation, bool circle,
+         sub_batch_t(batch_t_ptr batch, int reservation, bool circle);
+         sub_batch_t(batch_t_ptr batch, int reservation, bool circle,
                      const glm::mat4 &transform, const texture_t_ptr &texture);
          ~sub_batch_t() {
             if (reservation != vertex_count) {
@@ -159,7 +163,7 @@ namespace gl {
          void upload() const ;
 
          void reload() {
-            batch.reload(*this);
+            batch->reload(*this);
          }
 
          int getVAO() const {
