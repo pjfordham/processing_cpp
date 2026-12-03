@@ -140,8 +140,15 @@ private:
    int reserved_vertices = 0;
 
 public:
-    void render_direct() const {
-    }
+   int render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
+                      std::vector<glm::mat4> &&transforms,
+                      std::vector<gl::texture_t_ptr> &&textures,
+                      gl::scene_t scene, const gl::shader_t &shader,
+                      bool uses_textures, bool uses_circles ) {
+      DEBUG_METHOD();
+      // TODO: implement direct rendering of this shape's sub-batches.
+      return 0;
+   }
 
   style_t getStyle() const {
       DEBUG_METHOD();
@@ -2908,6 +2915,16 @@ int PShape::drawSubBatchesWith( gl::framebuffer_t &fb,
                                 bool uses_textures, bool uses_circles ) {
    return impl->drawSubBatchesWith(fb, transforms, textures, scene, shader,
                                    uses_textures, uses_circles);
+}
+
+int PShape::render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
+                           std::vector<glm::mat4> &&transforms,
+                           std::vector<gl::texture_t_ptr> &&textures,
+                           gl::scene_t scene, const gl::shader_t &shader,
+                           bool uses_textures, bool uses_circles ) {
+   return impl->render_direct(fb, batch, std::move(transforms),
+                              std::move(textures), scene, shader,
+                              uses_textures, uses_circles);
 }
 
 void PShape::clearSubBatches() {
