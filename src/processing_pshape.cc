@@ -146,8 +146,20 @@ public:
                       gl::scene_t scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles ) {
       DEBUG_METHOD();
-      // TODO: implement direct rendering of this shape's sub-batches.
-      return 0;
+      int calls = 0;
+      if (sub_batch_fill) {
+         calls += sub_batch_fill->draw( fb, transforms, textures,
+                                        scene, shader, uses_textures, uses_circles );
+      }
+      if (sub_batch_stroke) {
+         calls += sub_batch_stroke->draw( fb, transforms, textures,
+                                          scene, shader, uses_textures, uses_circles );
+      }
+      if (sub_batch_normals) {
+         calls += sub_batch_normals->draw( fb, transforms, textures,
+                                           scene, shader, uses_textures, uses_circles );
+      }
+      return calls;
    }
 
   style_t getStyle() const {
