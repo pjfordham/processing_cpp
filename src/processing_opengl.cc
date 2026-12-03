@@ -555,7 +555,7 @@ namespace gl {
    }
 
    void batch_t::sub_batch_t::debugPrint() const {
-      fmt::print("sub_batch_t: vao={} vertex={} index={} vertex_count={} index_count={} "
+       fmt::print(stderr,"sub_batch_t: vao={} vertex={} index={} vertex_count={} index_count={} "
                  "trID={} txID={} reservation={} shared={}\n",
                  vao, vertex, index, vertex_count, index_count,
                  trID, txID, reservation, shared_);
