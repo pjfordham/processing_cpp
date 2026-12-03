@@ -1052,7 +1052,18 @@ public:
       return calls;
    }
 
-   gl::batch_t_ptr getCompiledBatch(const flat_style_t &global_style) {
+    gl::batch_t_ptr getCompiledParentBatch(const flat_style_t &global_style) {
+      DEBUG_METHOD();
+      if (parent.impl.get() == this)
+         abort();
+      if (parent.impl) {
+         parent.impl->getCompiledParentBatch(global_style);
+      } else {
+         return getCompiledBatch(global_style);
+      }
+    }
+
+    gl::batch_t_ptr getCompiledBatch(const flat_style_t &global_style) {
       DEBUG_METHOD();
       flat_style_t local_style = style.resolve_style( global_style );
       if ( local_style == cached_style && cached_batch ) {
@@ -1067,19 +1078,6 @@ public:
          return cached_batch;
       } else {
          return {};
-      }
-   }
-
-   // Walk the tree and compile every shape marked should_compile, without
-   // drawing anything. Compiling a group flattens its children, which creates
-   // their sub-batches against the group's cached batch.
-   void compileTree(const flat_style_t &global_style) {
-      DEBUG_METHOD();
-      if ( should_compile ) {
-         getCompiledBatch( global_style );
-      }
-      for (auto &&child : children) {
-         child.impl->compileTree( global_style );
       }
    }
 
@@ -2357,15 +2355,6 @@ void PShape::optimize() {
          }
       }
    }
-   // Compile every shape marked should_compile up front, without drawing.
-   // This populates each group's cached batch and its leaves' sub-batches so
-   // that subsequent draws take the fast sub-batch path.
-   flat_style_t default_style;
-   for (const auto &i : handles) {
-      if (auto p = i.lock()) {
-         p->compileTree(default_style);
-      }
-   }
 }
 
 // void PShape::gc() {
@@ -2857,10 +2846,6 @@ void PShape::setTint(color c){
 
 gl::batch_t_ptr PShape::getCompiledBatch(const flat_style_t &style) {
    return impl->getCompiledBatch(style);
-}
-
-void PShape::compile() {
-   impl->compileTree(flat_style_t{});
 }
 
 bool PShape::hasSubBatches() const {
