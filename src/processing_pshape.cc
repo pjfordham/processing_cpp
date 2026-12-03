@@ -373,6 +373,17 @@ public:
       scale(x,x,x);
    }
 
+   // Walk up to the topmost shape in this shape's group (or return this if it
+   // has no parent). Exposed so PShape can use it as a cache key without
+   // reaching into the private `parent` member.
+   PShapeImpl *groupRoot() {
+      PShapeImpl *root = this;
+      while (root->parent.impl && root->parent.impl.get() != root) {
+         root = root->parent.impl.get();
+      }
+      return root;
+   }
+
    void accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles ) {
       auto local_transform = parent_transform * shape_matrix;
       if ( kind == GROUP ) {
@@ -2974,23 +2985,16 @@ void PShape::accumulateTransformsAndTextures(const PMatrix &parent_transform, st
 }
 
 const void *PShape::getGroupRoot() const {
-   PShapeImpl *root = impl.get();
-   while (root->parent.impl && root->parent.impl.get() != root) {
-      root = root->parent.impl.get();
-   }
-   return root;
+   return impl->groupRoot();
 }
 
 void PShape::accumulateGroupTransformsAndTextures(const PMatrix &parent_transform,
                                                   std::vector<glm::mat4> &transforms,
                                                   std::vector<gl::texture_t_ptr> &textures,
                                                   bool &uses_textures, bool &uses_circles) {
-   PShapeImpl *root = impl.get();
-   while (root->parent.impl && root->parent.impl.get() != root) {
-      root = root->parent.impl.get();
-   }
-   root->accumulateTransformsAndTextures(parent_transform, transforms, textures,
-                                         uses_textures, uses_circles);
+   impl->groupRoot()->accumulateTransformsAndTextures(parent_transform, transforms,
+                                                      textures, uses_textures,
+                                                      uses_circles);
 }
 
 PShape loadShape( std::string_view filename ) {
