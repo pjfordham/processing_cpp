@@ -579,8 +579,10 @@ namespace gl {
          scene.set();
 
          b->setup( shader );
-         auto &it = b->vaos[ vao ];
-         it->bind_buffers();
+         // Bind the batch's VAOs to the shader's attributes. Without this the
+         // VAO has no attribute pointers set up and glDrawElements reads
+         // garbage, crashing the driver.
+         b->bind();
 
          // Draw only this sub-batch's index range, with the full accumulated
          // transform/texture slot lists so the shader's mindex/tunit lookups
