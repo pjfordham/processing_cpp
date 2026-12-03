@@ -1030,14 +1030,22 @@ public:
       DEBUG_METHOD();
       // The sub-batches were created against the whole group's batch, so their
       // vertices reference transform/texture slot indices assigned during the
-      // group flatten. We must therefore supply the full accumulated lists,
-      // not just this shape's own transform, or the shader will index past the
-      // end of the uniform arrays.
+      // group flatten. We must therefore supply the full accumulated lists for
+      // the entire group, not just this shape's own transform, or the shader
+      // will index past the end of the uniform arrays.
+      //
+      // Walk up to the root of the group and accumulate from there. The
+      // parent_transform passed in is the transform of the group's parent
+      // (i.e. the PGraphics transform), so we apply it at the root.
       std::vector<glm::mat4> transforms;
       std::vector<gl::texture_t_ptr> textures;
       bool acc_uses_textures = false, acc_uses_circles = false;
-      accumulateTransformsAndTextures( parent_transform, transforms, textures,
-                                       acc_uses_textures, acc_uses_circles );
+      PShapeImpl *root = this;
+      while (root->parent.impl && root->parent.impl.get() != root) {
+         root = root->parent.impl.get();
+      }
+      root->accumulateTransformsAndTextures( parent_transform, transforms, textures,
+                                             acc_uses_textures, acc_uses_circles );
       uses_textures = uses_textures || acc_uses_textures;
       uses_circles = uses_circles || acc_uses_circles;
 
