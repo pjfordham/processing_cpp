@@ -604,19 +604,38 @@ namespace gl {
          return;
       }
 
-      Mmatrix.set( transforms );
+      // The flat transforms/textures vectors hold the full accumulated list
+      // for the whole batch, but each VAO only consumes its own slice. Slice
+      // them the same way batch_t::draw() does, otherwise we'd try to upload
+      // far more matrices than the shader's uniform array can hold.
+      std::span<const glm::mat4> local_transforms;
+      std::span<const gl::texture_t_ptr> local_textures;
+      if (vao->shared) {
+         local_transforms = { vao->transform_slots.data(), vao->transform_slots.size() };
+         local_textures = { vao->texture_slots.data(), vao->texture_slots.size() };
+      } else {
+         std::size_t i = 0, j = 0;
+         for (int k = 0; k < vao_index; ++k) {
+            i += vaos[k]->transforms;
+            j += vaos[k]->textures;
+         }
+         local_transforms = { transforms.data() + i, (size_t)vao->transforms };
+         local_textures = { textures.data() + j, (size_t)vao->textures };
+      }
+
+      Mmatrix.set( local_transforms );
 
       if (uses_textures || uses_circles || uses_lights) {
          std::vector<glm::mat3> normals;
-         normals.reserve(transforms.size());
-         for ( const auto &t : transforms ) {
+         normals.reserve(local_transforms.size());
+         for ( const auto &t : local_transforms ) {
             normals.emplace_back(glm::transpose(glm::inverse(t)));
          }
          Nmatrix.set( normals );
 
          std::vector<glm::vec2> textureOffsets(16);
          int k = 0;
-         for (const auto &img : textures) {
+         for (const auto &img : local_textures) {
             if (img != texture_t::circle()) {
                if (k >= static_cast<int>(textureOffsets.size())) {
                   break;
