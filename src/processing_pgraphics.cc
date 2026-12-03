@@ -814,12 +814,16 @@ public:
          textures.reserve(65536);
          pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
          directDraw( local, std::move(m), std::move(textures), uses_textures, uses_circles );
-      } else if (pshape.getCompiledParentBatch( style ) ) {
+      } else if (auto parent_batch = pshape.getCompiledParentBatch( style )) {
         fmt::print(stderr, "USing a compiled batch indirectly.\n");
          // Shape is part of a compiled group but not compiled itself. Draw its
          // existing sub-batches directly instead of re-flattening.
          flush();
-         //draw_calls += frame.render( localFrame );
+         // Ensure the parent batch's GPU buffers are uploaded before we draw
+         // any of its sub-batches. This is normally done by frame_t::render()
+         // or getCompiledBatch(), neither of which runs on this path. Enqueue
+         // on the render thread (FIFO) so it runs before the draw tasks.
+         parent_batch->load();
          draw_calls += pshape.drawSubBatches( localFrame, t,
                                               scene,
                                               getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(),
