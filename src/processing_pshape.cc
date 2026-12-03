@@ -140,8 +140,10 @@ private:
    int reserved_vertices = 0;
 
 public:
+    void render_direct() const {
+    }
 
-   style_t getStyle() const {
+  style_t getStyle() const {
       DEBUG_METHOD();
       return style;
    }
@@ -1032,35 +1034,35 @@ public:
              sub_batch_normals.has_value();
    }
 
-   // Draw this shape's existing sub-batches directly, without recompiling.
-   // Each sub-batch is drawn with this shape's own transform and texture.
-   // Returns the number of draw calls dispatched to the render thread.
-   int drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
-                       gl::scene_t scene, const gl::shader_t &shader,
-                       bool uses_textures, bool uses_circles ) {
-      DEBUG_METHOD();
-      // The sub-batches were created against the whole group's batch, so their
-      // vertices reference transform/texture slot indices assigned during the
-      // group flatten. We must therefore supply the full accumulated lists for
-      // the entire group, not just this shape's own transform, or the shader
-      // will index past the end of the uniform arrays.
-      //
-      // Walk up to the root of the group and accumulate from there. The
-      // parent_transform passed in is the transform of the group's parent
-      // (i.e. the PGraphics transform), so we apply it at the root.
-      std::vector<glm::mat4> transforms;
-      std::vector<gl::texture_t_ptr> textures;
-      bool acc_uses_textures = false, acc_uses_circles = false;
-      PShapeImpl *root = this;
-      while (root->parent.impl && root->parent.impl.get() != root) {
-         root = root->parent.impl.get();
-      }
-      root->accumulateTransformsAndTextures( parent_transform, transforms, textures,
-                                             acc_uses_textures, acc_uses_circles );
-      return drawSubBatchesWith( fb, transforms, textures, scene, shader,
-                                 uses_textures || acc_uses_textures,
-                                 uses_circles || acc_uses_circles );
-   }
+   // // Draw this shape's existing sub-batches directly, without recompiling.
+   // // Each sub-batch is drawn with this shape's own transform and texture.
+   // // Returns the number of draw calls dispatched to the render thread.
+   // int drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
+   //                     gl::scene_t scene, const gl::shader_t &shader,
+   //                     bool uses_textures, bool uses_circles ) {
+   //    DEBUG_METHOD();
+   //    // The sub-batches were created against the whole group's batch, so their
+   //    // vertices reference transform/texture slot indices assigned during the
+   //    // group flatten. We must therefore supply the full accumulated lists for
+   //    // the entire group, not just this shape's own transform, or the shader
+   //    // will index past the end of the uniform arrays.
+   //    //
+   //    // Walk up to the root of the group and accumulate from there. The
+   //    // parent_transform passed in is the transform of the group's parent
+   //    // (i.e. the PGraphics transform), so we apply it at the root.
+   //    std::vector<glm::mat4> transforms;
+   //    std::vector<gl::texture_t_ptr> textures;
+   //    bool acc_uses_textures = false, acc_uses_circles = false;
+   //    PShapeImpl *root = this;
+   //    while (root->parent.impl && root->parent.impl.get() != root) {
+   //       root = root->parent.impl.get();
+   //    }
+   //    root->accumulateTransformsAndTextures( parent_transform, transforms, textures,
+   //                                           acc_uses_textures, acc_uses_circles );
+   //    return drawSubBatchesWith( fb, transforms, textures, scene, shader,
+   //                               uses_textures || acc_uses_textures,
+   //                               uses_circles || acc_uses_circles );
+   // }
 
    // Draw this shape's existing sub-batches using transform/texture lists that
    // the caller has already accumulated for the whole group. This avoids the
@@ -2892,12 +2894,12 @@ bool PShape::hasSubBatches() const {
    return impl->hasSubBatches();
 }
 
-int PShape::drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
-                            gl::scene_t scene, const gl::shader_t &shader,
-                            bool uses_textures, bool uses_circles ) {
-   return impl->drawSubBatches(fb, parent_transform, scene, shader,
-                               uses_textures, uses_circles);
-}
+// int PShape::drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
+//                             gl::scene_t scene, const gl::shader_t &shader,
+//                             bool uses_textures, bool uses_circles ) {
+//    return impl->drawSubBatches(fb, parent_transform, scene, shader,
+//                                uses_textures, uses_circles);
+// }
 
 int PShape::drawSubBatchesWith( gl::framebuffer_t &fb,
                                 const std::vector<glm::mat4> &transforms,
