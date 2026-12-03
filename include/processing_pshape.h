@@ -354,6 +354,12 @@ class PShape {
                        gl::scene_t scene, const gl::shader_t &shader,
                        bool uses_textures, bool uses_circles );
 
+   int drawSubBatchesWith( gl::framebuffer_t &fb,
+                           const std::vector<glm::mat4> &transforms,
+                           const std::vector<gl::texture_t_ptr> &textures,
+                           gl::scene_t scene, const gl::shader_t &shader,
+                           bool uses_textures, bool uses_circles );
+
    style_t getStyle();
 
    gl::batch_t_ptr getBatch() ;
@@ -376,6 +382,18 @@ class PShape {
    PShape copy() const;
 
    void accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles);
+
+   // Return the topmost shape in this shape's group (or this shape if it has
+   // no parent). Used as a cache key for per-group accumulation.
+   const void *getGroupRoot() const;
+
+   // Accumulate transforms/textures starting from this shape's group root,
+   // applying `parent_transform` at the root. Equivalent to walking up to the
+   // root and calling accumulateTransformsAndTextures() there.
+   void accumulateGroupTransformsAndTextures(const PMatrix &parent_transform,
+                                             std::vector<glm::mat4> &transforms,
+                                             std::vector<gl::texture_t_ptr> &textures,
+                                             bool &uses_textures, bool &uses_circles);
 
    void setVertex(int i, PVector v);
 

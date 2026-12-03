@@ -1046,9 +1046,21 @@ public:
       }
       root->accumulateTransformsAndTextures( parent_transform, transforms, textures,
                                              acc_uses_textures, acc_uses_circles );
-      uses_textures = uses_textures || acc_uses_textures;
-      uses_circles = uses_circles || acc_uses_circles;
+      return drawSubBatchesWith( fb, transforms, textures, scene, shader,
+                                 uses_textures || acc_uses_textures,
+                                 uses_circles || acc_uses_circles );
+   }
 
+   // Draw this shape's existing sub-batches using transform/texture lists that
+   // the caller has already accumulated for the whole group. This avoids the
+   // O(N) tree walk per shape that drawSubBatches() performs, turning an
+   // O(N^2) per-frame cost into O(N) when drawing many shapes from one group.
+   int drawSubBatchesWith( gl::framebuffer_t &fb,
+                           const std::vector<glm::mat4> &transforms,
+                           const std::vector<gl::texture_t_ptr> &textures,
+                           gl::scene_t scene, const gl::shader_t &shader,
+                           bool uses_textures, bool uses_circles ) {
+      DEBUG_METHOD();
       int calls = 0;
       if (sub_batch_fill) {
          calls += sub_batch_fill->draw( fb, transforms, textures,
@@ -2876,6 +2888,15 @@ int PShape::drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transfo
                                uses_textures, uses_circles);
 }
 
+int PShape::drawSubBatchesWith( gl::framebuffer_t &fb,
+                                const std::vector<glm::mat4> &transforms,
+                                const std::vector<gl::texture_t_ptr> &textures,
+                                gl::scene_t scene, const gl::shader_t &shader,
+                                bool uses_textures, bool uses_circles ) {
+   return impl->drawSubBatchesWith(fb, transforms, textures, scene, shader,
+                                   uses_textures, uses_circles);
+}
+
 void PShape::clearSubBatches() {
    return impl->clearSubBatches();
 }
@@ -2950,6 +2971,26 @@ PShape PShape::copy() const {
 
 void PShape::accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles) {
    return impl->accumulateTransformsAndTextures(parent_transform, transforms, textures, uses_textures, uses_circles);
+}
+
+const void *PShape::getGroupRoot() const {
+   PShapeImpl *root = impl.get();
+   while (root->parent.impl && root->parent.impl.get() != root) {
+      root = root->parent.impl.get();
+   }
+   return root;
+}
+
+void PShape::accumulateGroupTransformsAndTextures(const PMatrix &parent_transform,
+                                                  std::vector<glm::mat4> &transforms,
+                                                  std::vector<gl::texture_t_ptr> &textures,
+                                                  bool &uses_textures, bool &uses_circles) {
+   PShapeImpl *root = impl.get();
+   while (root->parent.impl && root->parent.impl.get() != root) {
+      root = root->parent.impl.get();
+   }
+   root->accumulateTransformsAndTextures(parent_transform, transforms, textures,
+                                         uses_textures, uses_circles);
 }
 
 PShape loadShape( std::string_view filename ) {

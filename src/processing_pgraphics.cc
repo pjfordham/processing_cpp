@@ -89,6 +89,24 @@ public:
    int flushes = 0;
    int draw_calls = 0;
 
+   // Per-frame cache of the accumulated transform/texture lists for a group.
+   // Drawing many shapes from one group via the sub-batch path would otherwise
+   // re-walk the whole group tree for every shape (O(N^2) per frame). The cache
+   // is cleared whenever the frame is flushed, so it never survives a frame
+   // boundary and cannot go stale.
+   struct group_accum_t {
+      const void *root = nullptr;
+      std::vector<glm::mat4> transforms;
+      std::vector<gl::texture_t_ptr> textures;
+      bool uses_textures = false;
+      bool uses_circles = false;
+   };
+   group_accum_t group_accum;
+
+   void clearGroupAccum() {
+      group_accum = {};
+   }
+
    glm::vec3 falloff = {1.0,0.0,0.0};
    glm::vec3 specular = {0.0,0.0,0.0};
 
@@ -163,6 +181,7 @@ public:
    }
 
    void flush() {
+      clearGroupAccum();
       if ( batch->size() > 0 ) {
          frame.add( batch, std::move(batch_transforms), std::move(batch_textures), scene, getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(), batch_uses_textures, batch_uses_circles );
          batch_transforms.clear();
@@ -817,11 +836,27 @@ public:
          // Shape is part of a compiled group but not compiled itself. Draw its
          // existing sub-batches directly instead of re-flattening. The parent
          // batch's GPU buffers were already uploaded when it was compiled.
+         //
+         // The sub-batches reference transform/texture slot indices assigned
+         // during the group flatten, so they need the full accumulated lists
+         // for the whole group. Accumulating those per shape is O(N) each,
+         // making a group of N shapes O(N^2) per frame. Cache the accumulation
+         // per group root so it's computed once per frame instead.
          flush();
-         draw_calls += pshape.drawSubBatches( localFrame, t,
-                                              scene,
-                                              getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(),
-                                              batch_uses_textures, batch_uses_circles );
+         const void *root = pshape.getGroupRoot();
+         if (group_accum.root != root) {
+            group_accum = {};
+            group_accum.root = root;
+            pshape.accumulateGroupTransformsAndTextures(
+               t, group_accum.transforms, group_accum.textures,
+               group_accum.uses_textures, group_accum.uses_circles );
+         }
+         draw_calls += pshape.drawSubBatchesWith(
+            localFrame, group_accum.transforms, group_accum.textures,
+            scene,
+            getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(),
+            batch_uses_textures || group_accum.uses_textures,
+            batch_uses_circles || group_accum.uses_circles );
       } else {
          pshape.flatten_without_subbatches(batch, style, t, batch_uses_textures,
                                            batch_uses_circles);
