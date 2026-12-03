@@ -805,8 +805,7 @@ public:
          t = _shape.getShapeMatrix();
       }
       if (local) {
-        fmt::print(stderr, "USing a compiled batch directly.\n");
-                   flush();
+         flush();
          std::vector<glm::mat4> m;
          std::vector<gl::texture_t_ptr> textures;
          bool uses_textures = false, uses_circles = false;
@@ -815,7 +814,6 @@ public:
          pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
          directDraw( local, std::move(m), std::move(textures), uses_textures, uses_circles );
       } else if (pshape.getCompiledParentBatch( style )) {
-        fmt::print(stderr, "USing a compiled batch indirectly.\n");
          // Shape is part of a compiled group but not compiled itself. Draw its
          // existing sub-batches directly instead of re-flattening. The parent
          // batch's GPU buffers were already uploaded when it was compiled.
@@ -825,7 +823,6 @@ public:
                                               getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(),
                                               batch_uses_textures, batch_uses_circles );
       } else {
-        fmt::print(stderr, "not USing a compiled batch .\n");
          pshape.flatten_without_subbatches(batch, style, t, batch_uses_textures,
                                            batch_uses_circles);
       }
