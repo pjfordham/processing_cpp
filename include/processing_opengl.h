@@ -269,9 +269,10 @@ namespace gl {
       void reload(const sub_batch_t &s);
       void bind();
       void draw( const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights);
-      // Draw a single VAO with the supplied transforms/textures. Used by the
-      // single-sub-batch render path.
-      void drawVAO( int vao, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights );
+      // Draw a single VAO's index range [index_offset, index_offset+index_count)
+      // with the supplied transforms/textures. Used by the single-sub-batch
+      // render path so we only draw the geometry belonging to that sub-batch.
+      void drawVAO( int vao, int index_offset, int index_count, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights );
       void clear();
 
       void reserve(int count, bool circle, bool shared);

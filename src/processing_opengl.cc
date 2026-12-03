@@ -84,6 +84,10 @@ namespace gl {
                  attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess);
       void load() const;
       void draw() const;
+      // Draw only `count` indices starting at `offset` (in elements) from this
+      // VAO's index buffer. Used by the sub-batch path so we don't redraw the
+      // whole VAO when only one shape's geometry belongs to the caller.
+      void draw_range( int offset, int count ) const;
       void debugPrint() const;
       ~VAO_t();
    };
@@ -565,7 +569,7 @@ namespace gl {
                                    const std::vector<gl::texture_t_ptr> &textures,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
       debugPrint();
-      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, transforms, textures, scene, uses_textures, uses_circles] () mutable {
+      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, index = index, index_count = index_count, transforms, textures, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 
          shader.bind();
@@ -578,10 +582,10 @@ namespace gl {
          auto &it = b->vaos[ vao ];
          it->bind_buffers();
 
-         // Draw only this sub-batch's VAO, but with the full accumulated
+         // Draw only this sub-batch's index range, with the full accumulated
          // transform/texture slot lists so the shader's mindex/tunit lookups
          // stay in range.
-         b->drawVAO( vao, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
+         b->drawVAO( vao, index, index_count, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
       } );
       return 1;
    }
@@ -597,10 +601,10 @@ namespace gl {
       }
    }
 
-   void batch_t::drawVAO( int vao_index, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
+   void batch_t::drawVAO( int vao_index, int index_offset, int index_count, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
       auto &vao = vaos[vao_index];
 
-      if (vao->indices.empty()) {
+      if (vao->indices.empty() || index_count <= 0) {
          return;
       }
 
@@ -647,7 +651,7 @@ namespace gl {
          }
          TexOffset.set(textureOffsets);
       }
-      vao->draw();
+      vao->draw_range( index_offset, index_count );
    }
 
    void batch_t::draw(const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
@@ -851,6 +855,17 @@ namespace gl {
       DEBUG_METHOD();
       glBindVertexArray(vao);
       glDrawElements(GL_TRIANGLES, indices.size(), GL_UNSIGNED_SHORT, nullptr);
+      glBindVertexArray(0);
+   }
+
+   void VAO_t::draw_range( int offset, int count ) const {
+      DEBUG_METHOD();
+      if (count <= 0) {
+         return;
+      }
+      glBindVertexArray(vao);
+      glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT,
+                     reinterpret_cast<const void*>(static_cast<std::size_t>(offset) * sizeof(unsigned short)));
       glBindVertexArray(0);
    }
 
