@@ -1070,6 +1070,19 @@ public:
       }
    }
 
+   // Walk the tree and compile every shape marked should_compile, without
+   // drawing anything. Compiling a group flattens its children, which creates
+   // their sub-batches against the group's cached batch.
+   void compileTree(const flat_style_t &global_style) {
+      DEBUG_METHOD();
+      if ( should_compile ) {
+         getCompiledBatch( global_style );
+      }
+      for (auto &&child : children) {
+         child.impl->compileTree( global_style );
+      }
+   }
+
     void populate_normals(gl::batch_t::sub_batch_t &sb) {
       // Iterate over all triangles
       for (int i = 0; i < sb.getIndexCount(); i+=3) {
@@ -2344,6 +2357,15 @@ void PShape::optimize() {
          }
       }
    }
+   // Compile every shape marked should_compile up front, without drawing.
+   // This populates each group's cached batch and its leaves' sub-batches so
+   // that subsequent draws take the fast sub-batch path.
+   flat_style_t default_style;
+   for (const auto &i : handles) {
+      if (auto p = i.lock()) {
+         p->compileTree(default_style);
+      }
+   }
 }
 
 // void PShape::gc() {
@@ -2835,6 +2857,10 @@ void PShape::setTint(color c){
 
 gl::batch_t_ptr PShape::getCompiledBatch(const flat_style_t &style) {
    return impl->getCompiledBatch(style);
+}
+
+void PShape::compile() {
+   impl->compileTree(flat_style_t{});
 }
 
 bool PShape::hasSubBatches() const {
