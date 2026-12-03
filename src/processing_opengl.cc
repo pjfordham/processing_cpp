@@ -556,8 +556,7 @@ namespace gl {
 
    int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
-      batch_t &b = batch;
-      renderThread.enqueue( [&fb, &shader, &b, vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
+      renderThread.enqueue( [&fb, &shader, b = batch.shared_from_this(), vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 
          shader.bind();
@@ -566,14 +565,15 @@ namespace gl {
          scene.setup( shader );
          scene.set();
 
-         b.setup( shader );
-         b.bind();
-
+         b->setup( shader );
+         auto &it = b->vaos[ vao ];
+         it->bind_buffers();
+ 
          // Draw only this sub-batch's VAO, with a single transform/texture
          // rather than the batch's full slot lists.
          std::vector<glm::mat4> transforms{ transform };
          std::vector<gl::texture_t_ptr> textures{ texture };
-         b.drawVAO( vao, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
+         b->drawVAO( vao, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
       } );
       return 1;
    }
