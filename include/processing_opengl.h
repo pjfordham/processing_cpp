@@ -92,6 +92,9 @@ namespace gl {
 
    class VAO_t;
    class framebuffer_t;
+   class batch_t;
+
+   typedef std::shared_ptr<batch_t> batch_t_ptr;
 
    struct range_t {
       int vao, start, size;
@@ -269,8 +272,6 @@ namespace gl {
 
       void reserve(int count, bool circle, bool shared);
    };
-
-   typedef std::shared_ptr<batch_t>  batch_t_ptr;
 
    class frame_t {
       struct geometry_t {
