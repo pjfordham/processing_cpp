@@ -561,10 +561,11 @@ namespace gl {
                  trID, txID, reservation, shared_);
    }
 
-   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
+   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const std::vector<glm::mat4> &transforms,
+                                   const std::vector<gl::texture_t_ptr> &textures,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
       debugPrint();
-      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, transform, texture, scene, uses_textures, uses_circles] () mutable {
+      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, transforms, textures, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 
          shader.bind();
@@ -576,11 +577,10 @@ namespace gl {
          b->setup( shader );
          auto &it = b->vaos[ vao ];
          it->bind_buffers();
- 
-         // Draw only this sub-batch's VAO, with a single transform/texture
-         // rather than the batch's full slot lists.
-         std::vector<glm::mat4> transforms{ transform };
-         std::vector<gl::texture_t_ptr> textures{ texture };
+
+         // Draw only this sub-batch's VAO, but with the full accumulated
+         // transform/texture slot lists so the shader's mindex/tunit lookups
+         // stay in range.
          b->drawVAO( vao, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
       } );
       return 1;

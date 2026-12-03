@@ -249,11 +249,15 @@ namespace gl {
          // Print the state of this sub-batch for debugging.
          void debugPrint() const;
 
-         // Draw just this sub-batch with the given transform and texture.
-         // Binds the framebuffer, shader, scene and owning batch, then issues
-         // a single draw call for this sub-batch's VAO. Returns the number of
-         // draw calls dispatched to the render thread (always 1).
-         int draw( framebuffer_t &fb, const glm::mat4 &transform, const gl::texture_t_ptr &texture,
+         // Draw just this sub-batch using the supplied transform/texture slot
+         // lists. The lists must be the full accumulated set for the owning
+         // batch, since the sub-batch's vertices reference slot indices
+         // assigned during the group flatten. Binds the framebuffer, shader,
+         // scene and owning batch, then issues a single draw call for this
+         // sub-batch's VAO. Returns the number of draw calls dispatched to the
+         // render thread (always 1).
+         int draw( framebuffer_t &fb, const std::vector<glm::mat4> &transforms,
+                   const std::vector<gl::texture_t_ptr> &textures,
                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
       };
 

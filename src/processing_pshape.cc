@@ -1028,26 +1028,31 @@ public:
                        gl::scene_t scene, const gl::shader_t &shader,
                        bool uses_textures, bool uses_circles ) {
       DEBUG_METHOD();
-      auto local_transform = parent_transform * shape_matrix;
+      // The sub-batches were created against the whole group's batch, so their
+      // vertices reference transform/texture slot indices assigned during the
+      // group flatten. We must therefore supply the full accumulated lists,
+      // not just this shape's own transform, or the shader will index past the
+      // end of the uniform arrays.
+      std::vector<glm::mat4> transforms;
+      std::vector<gl::texture_t_ptr> textures;
+      bool acc_uses_textures = false, acc_uses_circles = false;
+      accumulateTransformsAndTextures( parent_transform, transforms, textures,
+                                       acc_uses_textures, acc_uses_circles );
+      uses_textures = uses_textures || acc_uses_textures;
+      uses_circles = uses_circles || acc_uses_circles;
+
       int calls = 0;
       if (sub_batch_fill) {
-         gl::texture_t_ptr texture = gl::texture_t::blank();
-         if (style.texture_enabled && style.texture_enabled.value() &&
-             style.texture_img.value() != PImage::circle()) {
-            texture = style.texture_img.value().getTextureID();
-         }
-         calls += sub_batch_fill->draw( fb, local_transform.glm_data(), texture,
+         calls += sub_batch_fill->draw( fb, transforms, textures,
                                         scene, shader, uses_textures, uses_circles );
       }
       if (sub_batch_stroke) {
-         calls += sub_batch_stroke->draw( fb, local_transform.glm_data(),
-                                          gl::texture_t::blank(), scene, shader,
-                                          uses_textures, uses_circles );
+         calls += sub_batch_stroke->draw( fb, transforms, textures,
+                                          scene, shader, uses_textures, uses_circles );
       }
       if (sub_batch_normals) {
-         calls += sub_batch_normals->draw( fb, local_transform.glm_data(),
-                                           gl::texture_t::blank(), scene, shader,
-                                           uses_textures, uses_circles );
+         calls += sub_batch_normals->draw( fb, transforms, textures,
+                                           scene, shader, uses_textures, uses_circles );
       }
       return calls;
    }
