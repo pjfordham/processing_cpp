@@ -752,8 +752,10 @@ namespace gl {
    }
 
    void batch_t::_load() {
-      for (auto &vao: vaos ) {
-         vao->load();
+     int i = 0;
+     for (auto &vao: vaos ) {
+         fmt::print(stderr,"#{}", i++);
+        vao->load();
       }
    }
 
@@ -762,7 +764,8 @@ namespace gl {
    }
 
    void batch_t::load() {
-      renderThread.enqueue( [self = shared_from_this() ] {
+       fmt::print(stderr, "BATCH LOAD\n");
+     renderThread.enqueue( [self = shared_from_this() ] {
          self->_load();
       } );
    }
@@ -847,6 +850,7 @@ namespace gl {
 
    void VAO_t::load() const {
       DEBUG_METHOD();
+      fmt::print(stderr, "Loading vao {} {} {}\n",vao,vertices.size(),indices.size());
       loadBufferData(GL_ARRAY_BUFFER, vertexId, vertices, GL_STREAM_DRAW);
       loadBufferData(GL_ELEMENT_ARRAY_BUFFER, indexId, indices, GL_STREAM_DRAW);
    }
