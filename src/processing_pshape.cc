@@ -1057,7 +1057,7 @@ public:
       if (parent.impl.get() == this)
          abort();
       if (parent.impl) {
-         parent.impl->getCompiledParentBatch(global_style);
+         return parent.impl->getCompiledParentBatch(global_style);
       } else {
          return getCompiledBatch(global_style);
       }
