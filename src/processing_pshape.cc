@@ -145,8 +145,8 @@ public:
    // the number of sub-batch draws accumulated.
    int render_direct( gl::frame_t &frame,
                       const glm::mat4 &transform,
-                      gl::texture_t_ptr texture,
-                      gl::scene_t scene, const gl::shader_t &shader,
+                      const gl::texture_t_ptr &texture,
+                      const gl::scene_t &scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles ) {
       DEBUG_METHOD();
       int calls = 0;
@@ -2889,17 +2889,10 @@ bool PShape::hasSubBatches() const {
    return impl->hasSubBatches();
 }
 
-// int PShape::drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
-//                             gl::scene_t scene, const gl::shader_t &shader,
-//                             bool uses_textures, bool uses_circles ) {
-//    return impl->drawSubBatches(fb, parent_transform, scene, shader,
-//                                uses_textures, uses_circles);
-// }
-
 int PShape::render_direct( gl::frame_t &frame,
                            const glm::mat4 &transform,
-                           const gl::texture_t_ptr texture,
-                           gl::scene_t scene, const gl::shader_t &shader,
+                           const gl::texture_t_ptr &texture,
+                           const gl::scene_t &scene, const gl::shader_t &shader,
                            bool uses_textures, bool uses_circles ) {
     return impl->render_direct(frame, transform, texture,
                               scene, shader,

@@ -333,8 +333,6 @@ class PShape {
 
    void setTint(color c);
 
-   void compile(const flat_style_t &global_style);
-
    bool isCompiled(const flat_style_t &global_style);
 
    bool shouldCompile() const;
@@ -343,27 +341,15 @@ class PShape {
 
    gl::batch_t_ptr getCompiledParentBatch(const flat_style_t &style);
 
-   // Compile this shape (and its children, if it's a group) against the
-   // default style, without drawing it. Used to pre-populate a group's
-   // cached batch and its leaves' sub-batches so that subsequent direct
-   // draws of the leaves can use the sub-batch path.
-   void compile();
-
    bool hasSubBatches() const;
-
-   int drawSubBatches( gl::framebuffer_t &fb, const PMatrix &parent_transform,
-                       gl::scene_t scene, const gl::shader_t &shader,
-                       bool uses_textures, bool uses_circles );
 
    int render_direct( gl::frame_t &frame,
                       const glm::mat4 &transform,
-                      gl::texture_t_ptr texture,
-                      gl::scene_t scene, const gl::shader_t &shader,
+                      const gl::texture_t_ptr &texture,
+                      const gl::scene_t &scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles );
 
    style_t getStyle();
-
-   gl::batch_t_ptr getBatch() ;
 
    void clearSubBatches();
 
