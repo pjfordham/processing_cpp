@@ -618,11 +618,8 @@ namespace gl {
       Mmatrix.set( local_transforms );
 
       if (uses_textures || uses_circles || uses_lights) {
-         std::vector<glm::mat3> normals;
-         normals.reserve(local_transforms.size());
-         for ( const auto &t : local_transforms ) {
-            normals.emplace_back(glm::transpose(glm::inverse(t)));
-         }
+         std::array<glm::mat3, 16> normals;
+         normals.fill( glm::transpose(glm::inverse(local_transforms[0])) );
          Nmatrix.set( normals );
 
          std::vector<glm::vec2> textureOffsets;
@@ -984,9 +981,13 @@ namespace gl {
       }
    }
 
-   void uniform_t::set(const std::vector<glm::mat3> &value) const {
-      if ( id != -1 )
-         glUniformMatrix3fv(id, value.size(), GL_FALSE, glm::value_ptr(value[0]) );
+   template <std::ranges::contiguous_range R>
+   requires std::same_as<std::ranges::range_value_t<R>, glm::mat3>
+   void uniform_t::set(const R &value) const {
+      if (id != -1 && !std::ranges::empty(value)) {
+         glUniformMatrix3fv(id, std::ranges::size(value), GL_FALSE,
+                            glm::value_ptr(*std::ranges::data(value)));
+      }
    }
 
    void uniform_t::set(const glm::mat4 &value) const {
