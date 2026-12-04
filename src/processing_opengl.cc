@@ -378,14 +378,31 @@ namespace gl {
             // Transient batches are released when `geo` goes out of scope,
             // and their VAO_t destructors enqueue the GL cleanup.
          }
+         // Hoist the per-(shader, scene, batch) setup out of the per-sub-batch
+         // loop. Consecutive sub-batches that share the same shader and owning
+         // batch need the setup done only once; the per-draw work is then just
+         // the uniform upload and the draw call itself.
+         //
+         // The scene is stored by value in each sub_batch_geometry_t, so we
+         // can't compare scene addresses across entries. Instead we re-run the
+         // scene setup whenever the shader or batch changes, which covers every
+         // case where the scene could differ (the caller passes the same scene
+         // object for all sub-batches of a given PGraphicsImpl).
+         const shader_t *last_shader = nullptr;
+         batch_t *last_batch = nullptr;
          for (auto g : sub_geo) {
-            g.shader.bind();
-            g.shader.set_uniforms();
+            if (&g.shader != last_shader || g.batch.get() != last_batch) {
+               g.shader.bind();
+               g.shader.set_uniforms();
 
-            g.scene.setup( g.shader );
-            g.scene.set();
+               g.scene.setup( g.shader );
+               g.scene.set();
 
-            g.batch->setup( g.shader );
+               g.batch->setup( g.shader );
+
+               last_shader = &g.shader;
+               last_batch = g.batch.get();
+            }
             // Bind only the VAO this sub-batch belongs to.
             g.batch->bind( g.vao );
 
