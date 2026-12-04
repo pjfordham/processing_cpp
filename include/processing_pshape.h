@@ -355,8 +355,8 @@ class PShape {
                        bool uses_textures, bool uses_circles );
 
    int render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
-                      std::vector<glm::mat4> &&transforms,
-                      std::vector<gl::texture_t_ptr> &&textures,
+                      const glm::mat4 &transform,
+                      gl::texture_t_ptr texture,
                       gl::scene_t scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles );
 

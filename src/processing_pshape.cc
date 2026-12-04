@@ -141,22 +141,22 @@ private:
 
 public:
    int render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
-                      std::vector<glm::mat4> &&transforms,
-                      std::vector<gl::texture_t_ptr> &&textures,
+                      const glm::mat4 &transform,
+                      gl::texture_t_ptr texture,
                       gl::scene_t scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles ) {
       DEBUG_METHOD();
       int calls = 0;
       if (sub_batch_fill) {
-         calls += sub_batch_fill->draw( fb, transforms, textures,
+         calls += sub_batch_fill->draw( fb, transform, texture,
                                         scene, shader, uses_textures, uses_circles );
       }
       if (sub_batch_stroke) {
-         calls += sub_batch_stroke->draw( fb, transforms, textures,
+         calls += sub_batch_stroke->draw( fb, transform, texture,
                                           scene, shader, uses_textures, uses_circles );
       }
       if (sub_batch_normals) {
-         calls += sub_batch_normals->draw( fb, transforms, textures,
+         calls += sub_batch_normals->draw( fb, transform, texture,
                                            scene, shader, uses_textures, uses_circles );
       }
       return calls;
@@ -2895,12 +2895,12 @@ bool PShape::hasSubBatches() const {
 // }
 
 int PShape::render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
-                           std::vector<glm::mat4> &&transforms,
-                           std::vector<gl::texture_t_ptr> &&textures,
+                           const glm::mat4 &transform,
+                           const gl::texture_t_ptr texture,
                            gl::scene_t scene, const gl::shader_t &shader,
                            bool uses_textures, bool uses_circles ) {
-   return impl->render_direct(fb, batch, std::move(transforms),
-                              std::move(textures), scene, shader,
+    return impl->render_direct(fb, batch, transform, texture,
+                              scene, shader,
                               uses_textures, uses_circles);
 }
 

@@ -565,10 +565,10 @@ namespace gl {
                  trID, txID, reservation, shared_);
    }
 
-   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const std::vector<glm::mat4> &transforms,
-                                   const std::vector<gl::texture_t_ptr> &textures,
+   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform,
+                                   gl::texture_t_ptr texture,
                                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
-      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, index = index, index_count = index_count, transforms, textures, scene, uses_textures, uses_circles] () mutable {
+      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, index = index, index_count = index_count, transform, texture, scene, uses_textures, uses_circles] () mutable {
          fb.bind();
 
          shader.bind();
@@ -581,12 +581,13 @@ namespace gl {
          // Bind the batch's VAOs to the shader's attributes. Without this the
          // VAO has no attribute pointers set up and glDrawElements reads
          // garbage, crashing the driver.
-         b->bind();
+         // Just bind the VAO we need.
+         b->bind( vao );
 
          // Draw only this sub-batch's index range, with the full accumulated
          // transform/texture slot lists so the shader's mindex/tunit lookups
          // stay in range.
-         b->drawVAO( vao, index, index_count, transforms, textures, uses_textures, uses_circles, scene.anyLights() );
+         b->drawVAO( vao, index, index_count, transform, texture, uses_textures, uses_circles, scene.anyLights() );
       } );
       return 1;
    }
@@ -602,32 +603,19 @@ namespace gl {
       }
    }
 
-   void batch_t::drawVAO( int vao_index, int index_offset, int index_count, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
+   void batch_t::drawVAO(int vao_index, int index_offset, int index_count,
+                         const glm::mat4 &transform,
+                         gl::texture_t_ptr texture, bool uses_textures, bool uses_circles, bool uses_lights ) {
       auto &vao = vaos[vao_index];
 
       if (vao->indices.empty() || index_count <= 0) {
          return;
       }
 
-      // The flat transforms/textures vectors hold the full accumulated list
-      // for the whole batch, but each VAO only consumes its own slice. Slice
-      // them the same way batch_t::draw() does, otherwise we'd try to upload
-      // far more matrices than the shader's uniform array can hold.
-      std::span<const glm::mat4> local_transforms;
-      std::span<const gl::texture_t_ptr> local_textures;
-      if (vao->shared) {
-         local_transforms = { vao->transform_slots.data(), vao->transform_slots.size() };
-         local_textures = { vao->texture_slots.data(), vao->texture_slots.size() };
-      } else {
-         std::size_t i = 0, j = 0;
-         for (int k = 0; k < vao_index; ++k) {
-            i += vaos[k]->transforms;
-            j += vaos[k]->textures;
-         }
-         local_transforms = { transforms.data() + i, (size_t)vao->transforms };
-         local_textures = { textures.data() + j, (size_t)vao->textures };
-      }
+      std::array<glm::mat4, 16> local_transforms;
+      local_transforms.fill(transform);
 
+      int tu = vao->vertices[ vao->indices[ index_offset ] ].tunit;
       Mmatrix.set( local_transforms );
 
       if (uses_textures || uses_circles || uses_lights) {
@@ -638,17 +626,11 @@ namespace gl {
          }
          Nmatrix.set( normals );
 
-         std::vector<glm::vec2> textureOffsets(16);
-         int k = 0;
-         for (const auto &img : local_textures) {
-            if (img != texture_t::circle()) {
-               if (k >= static_cast<int>(textureOffsets.size())) {
-                  break;
-               }
-               glActiveTexture(GL_TEXTURE0 + k);
-               textureOffsets[k++] = glm::vec2(1.0 / img->get_width(), 1.0 / img->get_height());
-               img->_bind();
-            }
+         std::vector<glm::vec2> textureOffsets;
+         if (tu != -1) {
+             glActiveTexture(GL_TEXTURE0 + tu);
+             textureOffsets.assign(16, glm::vec2(1.0 / texture->get_width(), 1.0 / texture->get_height()));
+             texture->_bind();
          }
          TexOffset.set(textureOffsets);
       }
@@ -744,6 +726,10 @@ namespace gl {
 
    size_t batch_t::size() {
       return vaos.size();
+   }
+
+   void batch_t::bind(int vao) {
+       vaos[vao]->bind( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
    }
 
    void batch_t::bind() {

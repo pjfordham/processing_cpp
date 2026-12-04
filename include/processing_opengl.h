@@ -256,8 +256,8 @@ namespace gl {
          // scene and owning batch, then issues a single draw call for this
          // sub-batch's VAO. Returns the number of draw calls dispatched to the
          // render thread (always 1).
-         int draw( framebuffer_t &fb, const std::vector<glm::mat4> &transforms,
-                   const std::vector<gl::texture_t_ptr> &textures,
+         int draw( framebuffer_t &fb, const glm::mat4 &transform,
+                   gl::texture_t_ptr textures,
                    scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
       };
 
@@ -268,11 +268,12 @@ namespace gl {
       void reload();
       void reload(const sub_batch_t &s);
       void bind();
+      void bind(int vao);
       void draw( const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights);
       // Draw a single VAO's index range [index_offset, index_offset+index_count)
       // with the supplied transforms/textures. Used by the single-sub-batch
       // render path so we only draw the geometry belonging to that sub-batch.
-      void drawVAO( int vao, int index_offset, int index_count, const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights );
+      void drawVAO( int vao, int index_offset, int index_count, const glm::mat4 &transform, gl::texture_t_ptr texture, bool uses_textures, bool uses_circles, bool uses_lights );
       void clear();
 
       void reserve(int count, bool circle, bool shared);

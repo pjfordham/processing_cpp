@@ -89,24 +89,6 @@ public:
    int flushes = 0;
    int draw_calls = 0;
 
-   // Per-frame cache of the accumulated transform/texture lists for a group.
-   // Drawing many shapes from one group via the sub-batch path would otherwise
-   // re-walk the whole group tree for every shape (O(N^2) per frame). The cache
-   // is cleared whenever the frame is flushed, so it never survives a frame
-   // boundary and cannot go stale.
-   struct group_accum_t {
-      const void *root = nullptr;
-      std::vector<glm::mat4> transforms;
-      std::vector<gl::texture_t_ptr> textures;
-      bool uses_textures = false;
-      bool uses_circles = false;
-   };
-   group_accum_t group_accum;
-
-   void clearGroupAccum() {
-      group_accum = {};
-   }
-
    glm::vec3 falloff = {1.0,0.0,0.0};
    glm::vec3 specular = {0.0,0.0,0.0};
 
@@ -181,7 +163,6 @@ public:
    }
 
    void flush() {
-      clearGroupAccum();
       if ( batch->size() > 0 ) {
          frame.add( batch, std::move(batch_transforms), std::move(batch_textures), scene, getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(), batch_uses_textures, batch_uses_circles );
          batch_transforms.clear();
@@ -828,25 +809,29 @@ public:
          draw_calls += frame.render( localFrame );
          draw_calls += gl::renderDirect( localFrame, local, std::move(m), std::move(textures), scene, getBestShader(*local, uses_textures, uses_circles).getShader(), uses_textures, uses_circles );
      } else if (auto local = pshape.getCompiledParentBatch( style )) {
-         // Shape is part of a compiled group but not compiled itself. Draw its
-         // existing sub-batches directly instead of re-flattening. The parent
-         // batch's GPU buffers were already uploaded when it was compiled.
+         // Maybe not the right style?
          flush();
-         group_accum.transforms.reserve(65536);
-         group_accum.textures.reserve(65536);
-         const void *root = pshape.getGroupRoot();
-         if (group_accum.root != root) {
-             group_accum = {};
-             group_accum.root = root;
-             pshape.accumulateGroupTransformsAndTextures(
-                 t.glm_data(), group_accum.transforms, group_accum.textures,
-                 group_accum.uses_textures, group_accum.uses_circles );
-         }
          draw_calls += frame.render( localFrame );
+
+         t = t * pshape.getShapeMatrix();
+         style = pshape.getStyle().resolve_style(style);
+         gl::texture_t_ptr texture;
+         bool uses_textures = false;
+         bool uses_circles = false;
+         if ( style.texture_enabled && style.texture_enabled) {
+            if (style.texture_img != PImage::circle()) {
+               uses_textures = true;
+               texture = style.texture_img.getTextureID();
+            } else {
+               uses_circles = true;
+            }
+         } else {
+            texture = gl::texture_t::blank();
+         }
          draw_calls += pshape.render_direct(
-             localFrame, local, std::move(group_accum.transforms),
-             std::move(group_accum.textures), scene,
-             getBestShader(*local, group_accum.uses_textures, group_accum.uses_circles).getShader(), group_accum.uses_textures, group_accum.uses_circles );
+             localFrame, local, t.glm_data(),
+             texture, scene,
+             getBestShader(*local, uses_textures, uses_circles).getShader(), uses_textures, uses_circles );
       } else {
          pshape.flatten_without_subbatches(batch, style, t, batch_uses_textures,
                                            batch_uses_circles);
