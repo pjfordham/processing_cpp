@@ -268,7 +268,7 @@ void PSurface::construct(PSurface *main) {
    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
    window = glfwCreateWindow(640, 480, "Proce++ing", nullptr, main ? main->window : nullptr);
-   if (!test_mode) {
+   if (!test_mode && !benchmark_mode) {
       // Set input callback functions
       glfwSetKeyCallback(window, key_callback);
       glfwSetCharCallback(window, character_callback);
@@ -307,7 +307,7 @@ void PSurface::size(int _width, int _height) {
 
 void PSurface::size(int _width, int _height, int mode) {
    setSize(_width, _height);
-   if (!test_mode)
+   if (!test_mode && !benchmark_mode)
       setVisible( true );
    width = _width;
    height = _height;

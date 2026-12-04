@@ -154,10 +154,10 @@ namespace gl {
       void background(color_t b);
       void add(batch_t_ptr b, scene_t sc, const shader_t &sh);
       void clear();
-      void render(framebuffer_t &fb);
+      int render(framebuffer_t &fb);
    };
 
-   void renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader );
+   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader );
 
 } // namespace gl
 

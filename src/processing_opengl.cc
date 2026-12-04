@@ -240,7 +240,7 @@ namespace gl {
       return lights.size() != 0;
    }
 
-   void renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader ) {
+   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, const glm::mat4 &transform, scene_t scene, const shader_t &shader ) {
       renderThread.enqueue( [&fb, &shader, batch, transform, scene] () mutable {
          fb.bind();
          shader.bind();
@@ -254,6 +254,8 @@ namespace gl {
          batch->bind();
          batch->draw( transform );
       } );
+
+      return static_cast<int>(batch->size());
    }
 
    void frame_t::background(color_t b) {
@@ -270,7 +272,7 @@ namespace gl {
       geometries.clear();
    }
 
-   void frame_t::render(framebuffer_t &fb) {
+   int frame_t::render(framebuffer_t &fb) {
 
       // Stop the main thread getting multiple frames ahead of the render thread.
       renderThread.wait_until_nothing_in_flight();
@@ -299,8 +301,14 @@ namespace gl {
          }
       });
 
+      int draw_calls = 0;
+      for (const auto &g : geometries) {
+         draw_calls += static_cast<int>(g.batch->size());
+      }
+
       geometries.clear();
       c = false;
+      return draw_calls;
    }
 
    void batch_t::setup( const shader_t &shader ) {

@@ -1,4 +1,9 @@
 .cache
+<<<<<<< HEAD
 debug
 release
 profile
+=======
+build
+.aider*
+>>>>>>> 31a09d0 (Add support for benchmarking.)

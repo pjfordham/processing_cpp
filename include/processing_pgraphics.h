@@ -294,6 +294,10 @@ public:
    void endDraw();
    int commit_draw();
 
+   // Number of draw calls dispatched by this PGraphics since the last reset.
+   int drawCalls();
+   int resetDrawCalls();
+
    void shader(PShader pshader, int kind = TRIANGLES);
 
    void resetShader();

@@ -317,6 +317,16 @@ function(ADD_EXAMPLE file_path)
 
   add_test(NAME ${base_name} COMMAND ${CMAKE_BINARY_DIR}/${base_name} --test 5 --refDir ${CMAKE_CURRENT_SOURCE_DIR}/refs)
 
+  # Benchmark test: runs the example in benchmark mode. The example itself
+  # writes its perf summary to ${CMAKE_BINARY_DIR}/benchmarks/${base_name}.txt.
+  # Excluded from the default `ctest` run via the benchmark label, so run the
+  # full suite with `ctest -LE benchmark` and benchmarks with `ctest -L benchmark`.
+  add_test(NAME ${base_name}_benchmark
+    COMMAND ${CMAKE_BINARY_DIR}/${base_name} --benchmark 900
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(${base_name}_benchmark PROPERTIES
+    LABELS benchmark RUN_SERIAL TRUE)
+
 endfunction()
 
 # Add all the examples targets
@@ -325,3 +335,5 @@ foreach(file_path ${files_to_process})
   file(RELATIVE_PATH file_relative "${CMAKE_CURRENT_SOURCE_DIR}" "${file_path}")
   add_example( ${file_relative} )
 endforeach()
+
+

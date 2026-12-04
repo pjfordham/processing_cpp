@@ -1,5 +1,6 @@
 #include <thread>
 #include <chrono>
+#include <fstream>
 #include <fmt/core.h>
 #include <filesystem>
 
@@ -13,6 +14,7 @@ int frameRateb = 0;
 int frameCount = 0;
 int xloop = -1;;
 bool test_mode = false;
+bool benchmark_mode = false;
 std::filesystem::path refDir;
 
 PSurfaceMain surface;
@@ -52,6 +54,11 @@ int main(int argc, char* argv[]) {
          test_mode = true;
       }
 
+      if (arg == "--benchmark" && i + 1 < argc) {
+         frames = std::stoi(argv[i + 1]); // Convert to integer
+         benchmark_mode = true;
+      }
+
       if (arg == "--refDir" && i + 1 < argc) {
          refDir = argv[i + 1]; // Convert to integer
       }
@@ -83,8 +90,9 @@ int main(int argc, char* argv[]) {
 
    unsigned int targetFrameTime = 1000 / setFrameRate;
 
-   auto frameRateClock = std::chrono::high_resolution_clock::now();
-   int flushes = 0;
+   auto start_time = std::chrono::high_resolution_clock::now();
+   auto frameRateClock = start_time;
+   int total_draw_calls = 0;
 
    // Main rendering loop, window is always true inside this loop
    while (surface.runLoop()) {
@@ -100,12 +108,16 @@ int main(int argc, char* argv[]) {
       unsigned int millis = std::chrono::duration_cast<std::chrono::milliseconds>(startTicks - frameRateClock).count();
       frameRateb = test_mode ? setFrameRate : (1000 * (float) zframeCount / millis);
       if (millis >= 10000) {
-         fmt::print("Frame rate: {} fps, {} flush rate\n", frameRateb, flushes);
+         int drawCalls = surface.g.resetDrawCalls();
+         total_draw_calls += drawCalls;
+         int drawCallsPerFrame = zframeCount > 0 ? drawCalls / zframeCount : 0;
+         if (!benchmark_mode)
+             fmt::print("Frame rate: {} fps, {} draw calls/frame\n", frameRateb, drawCallsPerFrame);
          zframeCount = 0;
          frameRateClock = startTicks;
       }
 
-      if (xloop || frameCount == 0 || test_mode) {
+      if (xloop || frameCount == 0 || test_mode || benchmark_mode ) {
          PSurface_draw();
          if (test_mode) {
             std::string ext = ".png";
@@ -135,7 +147,7 @@ int main(int argc, char* argv[]) {
       unsigned int actualFrameTime = std::chrono::duration_cast<std::chrono::milliseconds>(endTicks - startTicks).count();
 
       // Update the screen if 16.6667ms (60 FPS) have elapsed since the last frame
-      if ( !test_mode && actualFrameTime < targetFrameTime ) {
+      if ( !benchmark_mode && !test_mode && actualFrameTime < targetFrameTime ) {
          PROFILE_SCOPE("vSync");
          std::this_thread::sleep_for(std::chrono::milliseconds(targetFrameTime - actualFrameTime));
       }
@@ -147,6 +159,21 @@ int main(int argc, char* argv[]) {
 
    // ensure all renderThread work is complete before we shutdown
    renderThread.wait_until_nothing_in_flight();
+
+   if (benchmark_mode) {
+      int drawCalls = surface.g.resetDrawCalls();
+      total_draw_calls += drawCalls;
+      auto end_time = std::chrono::high_resolution_clock::now();
+      unsigned int millis = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time).count();
+      std::string summary = fmt::format("Frame count {}, time ms {}, total_draw_calls {}\n", frameCount, millis, total_draw_calls);
+      fmt::print("{}", summary);
+
+      std::filesystem::path baseName = std::filesystem::path(argv[0]).stem();
+      std::filesystem::path outDir = std::filesystem::current_path() / "benchmarks";
+      std::filesystem::create_directories(outDir);
+      std::ofstream out(outDir / (baseName.string() + ".txt"));
+      out << baseName.string() << ": " << summary;
+   }
 
    PShape::close();
    PImage::close();

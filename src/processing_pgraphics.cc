@@ -78,6 +78,7 @@ public:
    PShader flatShader;
 
    int flushes = 0;
+   int draw_calls = 0;
 
    glm::vec3 falloff = {1.0,0.0,0.0};
    glm::vec3 specular = {0.0,0.0,0.0};
@@ -155,8 +156,8 @@ public:
 
    void directDraw( gl::batch_t_ptr batch, const PMatrix &transform ) {
       flush();
-      frame.render( localFrame );
-      gl::renderDirect( localFrame, batch, transform.glm_data(), scene, getBestShader(*batch).getShader() );
+      draw_calls += frame.render( localFrame );
+      draw_calls += gl::renderDirect( localFrame, batch, transform.glm_data(), scene, getBestShader(*batch).getShader() );
    }
 
    void drawPImageWithCPU( PImage img, int x, int y ) {
@@ -174,7 +175,7 @@ public:
 
    void save( const std::string &fileName ) {
       flush();
-      frame.render( localFrame );
+      draw_calls += frame.render( localFrame );
       localFrame.blit( pixelsFrame );
       PImage image = createImage(width, height, 0);
       pixelsFrame.saveFrame( image.pixels );
@@ -183,7 +184,7 @@ public:
 
    bool matches( PImage img2, float threshold, PImage diff_img ) {
       flush();
-      frame.render( localFrame );
+      draw_calls += frame.render( localFrame );
       localFrame.blit( pixelsFrame );
       PImage img1 = createImage(width, height, 0);
       pixelsFrame.saveFrame( img1.pixels );
@@ -677,7 +678,7 @@ public:
    void loadPixels() {
       if ( !pixels_current ) {
          flush();
-         frame.render( localFrame );
+         draw_calls += frame.render( localFrame );
          localFrame.blit( pixelsFrame );
          pixelsFrame.loadPixels( pixels );
       }
@@ -691,7 +692,7 @@ public:
    void blitPixels() {
       if (pixels_to_update) {
          flush();
-         frame.render( localFrame );
+         draw_calls += frame.render( localFrame );
          pixelsFrame.updatePixels( pixels );
          pixelsFrame.blit( localFrame );
          pixels_current = true;
@@ -1067,7 +1068,15 @@ public:
    void endDraw() {
       blitPixels();
       flush();
-      frame.render( localFrame );
+      draw_calls += frame.render( localFrame );
+   }
+
+   int drawCalls() {
+      return draw_calls;
+   }
+
+   int resetDrawCalls() {
+      return std::exchange(draw_calls, 0);
    }
 
    int commit_draw() {
@@ -1107,12 +1116,12 @@ public:
 
    void filter(PShader pshader) {
       flush();
-      frame.render( localFrame );
+      draw_calls += frame.render( localFrame );
       PShader oldShader = currentShader;
       shader(pshader);
       background( getAsPImage() );
       flush();
-      frame.render( localFrame );
+      draw_calls += frame.render( localFrame );
       shader(oldShader);
    }
 
@@ -1738,6 +1747,14 @@ void PGraphics::endDraw(){
 
 int PGraphics::commit_draw(){
    return impl->commit_draw();
+}
+
+int PGraphics::drawCalls(){
+   return impl->drawCalls();
+}
+
+int PGraphics::resetDrawCalls(){
+   return impl->resetDrawCalls();
 }
 
 void PGraphics::shader(PShader pshader, int kind){
