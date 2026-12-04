@@ -806,12 +806,12 @@ public:
          m.reserve(65536);
          textures.reserve(65536);
          pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
-         draw_calls += frame.render( localFrame );
-         draw_calls += gl::renderDirect( localFrame, local, std::move(m), std::move(textures), scene, getBestShader(*local, uses_textures, uses_circles).getShader(), uses_textures, uses_circles );
+         frame.add( local, std::move(m), std::move(textures), scene,
+                    getBestShader(*local, uses_textures, uses_circles).getShader(),
+                    uses_textures, uses_circles );
      } else if (auto local = pshape.getCompiledParentBatch( style )) {
          // Maybe not the right style?
          flush();
-         draw_calls += frame.render( localFrame );
 
          t = t * pshape.getShapeMatrix();
          style = pshape.getStyle().resolve_style(style);
@@ -828,8 +828,8 @@ public:
          } else {
             texture = gl::texture_t::blank();
          }
-         draw_calls += pshape.render_direct(
-             localFrame, local, t.glm_data(),
+         pshape.render_direct(
+             frame, t.glm_data(),
              texture, scene,
              getBestShader(*local, uses_textures, uses_circles).getShader(), uses_textures, uses_circles );
       } else {

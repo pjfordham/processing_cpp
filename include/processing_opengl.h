@@ -173,6 +173,18 @@ namespace gl {
             return vao;
          }
 
+         // The owning batch. Needed by the frame_t sub-batch draw path, which
+         // accumulates draws and issues them later on the render thread.
+         batch_t_ptr getBatch() const {
+            return batch;
+         }
+
+         // Offset (in elements) of this sub-batch's indices within the owning
+         // VAO's index buffer.
+         int getIndexOffset() const {
+            return index;
+         }
+
          int getVertexCount() const {
             return vertex_count;
          }
@@ -288,20 +300,43 @@ namespace gl {
          const shader_t &shader;
          bool uses_textures, uses_circles;
       };
+
+      // A single sub-batch draw. Unlike geometry_t, which draws a whole batch,
+      // this draws only one sub-batch's index range with a single transform
+      // and texture. Accumulated here so all drawing goes through a single
+      // render-thread task in render().
+      struct sub_batch_geometry_t {
+         batch_t_ptr batch;
+         int vao;
+         int index;
+         int index_count;
+         glm::mat4 transform;
+         gl::texture_t_ptr texture;
+         scene_t scene;
+         const shader_t &shader;
+         bool uses_textures, uses_circles;
+      };
+
       std::vector<geometry_t> geometries;
+      std::vector<sub_batch_geometry_t> sub_batch_geometries;
       color_t background_ = { 0.0F, 0.0F, 0.0F, 1.0F };
       bool c = false;
 
    public:
       void background(color_t b);
       void add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles);
+      // Accumulate a single sub-batch draw. The sub-batch's vertices reference
+      // transform/texture slot indices assigned during the group flatten, so
+      // the caller must supply the full accumulated transform/texture lists
+      // for the owning batch.
+      void add_sub_batch(batch_t_ptr b, int vao, int index, int index_count,
+                         const glm::mat4 &transform, gl::texture_t_ptr texture,
+                         scene_t sc, const shader_t &sh,
+                         bool uses_textures, bool uses_circles);
       void clear();
       // Returns the number of draw calls dispatched to the render thread.
       int render(framebuffer_t &fb);
    };
-
-   // Returns the number of draw calls dispatched to the render thread.
-   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles );
 
 } // namespace gl
 

@@ -321,29 +321,6 @@ namespace gl {
       return lights.size() != 0;
    }
 
-   int renderDirect( framebuffer_t &fb, batch_t_ptr batch, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
-      batch->reload(); // copy the VAO data in here since we know the ranges that have changed???
-      renderThread.enqueue( [&fb, &shader, batch, transforms = std::move(transforms), textures = std::move(textures), scene, uses_textures, uses_circles] () mutable {
-         fb.bind();
-
-         shader.bind();
-         shader.set_uniforms(); // Set extra uniforms stuff for shader
-
-         // Optimize for no lights, fast shader, etc.
-         scene.setup( shader ); // Get attribute data from shader and store in scene
-         scene.set(); // Setup scene attributes and uniforms
-
-         batch->setup( shader ); // Get attribute data from shader and store in batch
-         batch->bind(); // Bind each VAO to the shader uniforms and attributes
-         batch->draw( transforms, textures, uses_textures, uses_circles, scene.anyLights() ); // Upload matrices and bind relevant textures to texture units, and issue draw call
-      } );
-      // So somehwere in here we need to make sure we copy the VAOs before we submit them to the
-      // renderThread in case we update them before the renderThread runs. This can happen inside
-      // a single frame if we draw the same saved batch with different transforms, or use setVertex etc.
-      // to update the actual geometry. Don't need this on other path becuase we are not reusing a batch.
-      return static_cast<int>(batch->size());
-   }
-
    void frame_t::background(color_t b) {
       c = true;
       background_ = b;
@@ -353,9 +330,20 @@ namespace gl {
       geometries.emplace_back(b, std::move(transforms), std::move(textures), sc, sh, uses_textures, uses_circles);
    }
 
+   void frame_t::add_sub_batch(batch_t_ptr b, int vao, int index, int index_count,
+                               const glm::mat4 &transform, gl::texture_t_ptr texture,
+                               scene_t sc, const shader_t &sh,
+                               bool uses_textures, bool uses_circles) {
+      sub_batch_geometries.emplace_back(
+         sub_batch_geometry_t{ b, vao, index, index_count, transform,
+                               std::move(texture), sc, sh,
+                               uses_textures, uses_circles });
+   }
+
    void frame_t::clear() {
       c = false;
       geometries.clear();
+      sub_batch_geometries.clear();
    }
 
    int frame_t::render(framebuffer_t &fb) {
@@ -363,7 +351,8 @@ namespace gl {
       // Stop the main thread getting multiple frames ahead of the render thread.
       renderThread.wait_until_nothing_in_flight();
 
-      renderThread.enqueue( [c=c,&fb, background_=background_,geo=geometries]  {
+      renderThread.enqueue( [c=c,&fb, background_=background_,
+                             geo=geometries, sub_geo=sub_batch_geometries]  {
          fb.bind();
          if (c) {
             fb.clear(background_.r, background_.g, background_.b, background_.a);
@@ -389,14 +378,34 @@ namespace gl {
             // Transient batches are released when `geo` goes out of scope,
             // and their VAO_t destructors enqueue the GL cleanup.
          }
+         for (auto g : sub_geo) {
+            g.shader.bind();
+            g.shader.set_uniforms();
+
+            g.scene.setup( g.shader );
+            g.scene.set();
+
+            g.batch->setup( g.shader );
+            // Bind only the VAO this sub-batch belongs to.
+            g.batch->bind( g.vao );
+
+            // Draw only this sub-batch's index range, with the full
+            // accumulated transform/texture slot lists so the shader's
+            // mindex/tunit lookups stay in range.
+            g.batch->drawVAO( g.vao, g.index, g.index_count, g.transform,
+                              g.texture, g.uses_textures, g.uses_circles,
+                              g.scene.anyLights() );
+         }
       });
 
       int draw_calls = 0;
       for (const auto &g : geometries) {
          draw_calls += static_cast<int>(g.batch->size());
       }
+      draw_calls += static_cast<int>(sub_batch_geometries.size());
 
       geometries.clear();
+      sub_batch_geometries.clear();
       c = false;
       return draw_calls;
    }
@@ -563,33 +572,6 @@ namespace gl {
                  "trID={} txID={} reservation={} shared={}\n",
                  vao, vertex, index, vertex_count, index_count,
                  trID, txID, reservation, shared_);
-   }
-
-   int batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform,
-                                   gl::texture_t_ptr texture,
-                                   scene_t scene, const shader_t &shader, bool uses_textures, bool uses_circles ) {
-      renderThread.enqueue( [&fb, &shader, b = batch, vao = vao, index = index, index_count = index_count, transform, texture, scene, uses_textures, uses_circles] () mutable {
-         fb.bind();
-
-         shader.bind();
-         shader.set_uniforms();
-
-         scene.setup( shader );
-         scene.set();
-
-         b->setup( shader );
-         // Bind the batch's VAOs to the shader's attributes. Without this the
-         // VAO has no attribute pointers set up and glDrawElements reads
-         // garbage, crashing the driver.
-         // Just bind the VAO we need.
-         b->bind( vao );
-
-         // Draw only this sub-batch's index range, with the full accumulated
-         // transform/texture slot lists so the shader's mindex/tunit lookups
-         // stay in range.
-         b->drawVAO( vao, index, index_count, transform, texture, uses_textures, uses_circles, scene.anyLights() );
-      } );
-      return 1;
    }
 
    void VAO_t::debugPrint() const {

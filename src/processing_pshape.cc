@@ -140,25 +140,27 @@ private:
    int reserved_vertices = 0;
 
 public:
-   int render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
+   // Accumulate this shape's sub-batch draws into the supplied frame. Each
+   // sub-batch is drawn with this shape's own transform and texture. Returns
+   // the number of sub-batch draws accumulated.
+   int render_direct( gl::frame_t &frame,
                       const glm::mat4 &transform,
                       gl::texture_t_ptr texture,
                       gl::scene_t scene, const gl::shader_t &shader,
                       bool uses_textures, bool uses_circles ) {
       DEBUG_METHOD();
       int calls = 0;
-      if (sub_batch_fill) {
-         calls += sub_batch_fill->draw( fb, transform, texture,
-                                        scene, shader, uses_textures, uses_circles );
-      }
-      if (sub_batch_stroke) {
-         calls += sub_batch_stroke->draw( fb, transform, texture,
-                                          scene, shader, uses_textures, uses_circles );
-      }
-      if (sub_batch_normals) {
-         calls += sub_batch_normals->draw( fb, transform, texture,
-                                           scene, shader, uses_textures, uses_circles );
-      }
+      auto add = [&](std::optional<gl::batch_t::sub_batch_t> &sb) {
+         if (!sb) return;
+         frame.add_sub_batch( sb->getBatch(), sb->getVAO(),
+                              sb->getIndexOffset(), sb->getIndexCount(),
+                              transform, texture, scene, shader,
+                              uses_textures, uses_circles );
+         calls++;
+      };
+      add(sub_batch_fill);
+      add(sub_batch_stroke);
+      add(sub_batch_normals);
       return calls;
    }
 
@@ -2894,12 +2896,12 @@ bool PShape::hasSubBatches() const {
 //                                uses_textures, uses_circles);
 // }
 
-int PShape::render_direct( gl::framebuffer_t &fb, gl::batch_t_ptr batch,
+int PShape::render_direct( gl::frame_t &frame,
                            const glm::mat4 &transform,
                            const gl::texture_t_ptr texture,
                            gl::scene_t scene, const gl::shader_t &shader,
                            bool uses_textures, bool uses_circles ) {
-    return impl->render_direct(fb, batch, transform, texture,
+    return impl->render_direct(frame, transform, texture,
                               scene, shader,
                               uses_textures, uses_circles);
 }
