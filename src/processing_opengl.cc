@@ -351,8 +351,13 @@ namespace gl {
       // Stop the main thread getting multiple frames ahead of the render thread.
       renderThread.wait_until_nothing_in_flight();
 
+      // Consider moving this into the enqueue below.
+      for (auto &g : geometries) {
+         g.batch->reload();
+      }
+
       renderThread.enqueue( [c=c,&fb, background_=background_,
-                             geo=geometries, sub_geo=sub_batch_geometries] mutable {
+                             geo=geometries, sub_geo=sub_batch_geometries]() mutable {
          fb.bind();
          if (c) {
             fb.clear(background_.r, background_.g, background_.b, background_.a);
@@ -455,8 +460,8 @@ namespace gl {
       // If we have iterms in list to reupload, reupload them now.
       if (!vertices_to_reload.empty()) {
          auto merged = sort_and_merge(std::move(vertices_to_reload));
-
-         renderThread.enqueue( [ merged,
+         vertices_to_reload.clear();
+          renderThread.enqueue( [ merged = std::move(merged),
                                  batch = shared_from_this() ]
             {
                for (const auto& r : merged) {
@@ -471,8 +476,7 @@ namespace gl {
                      );
                }
             });
-         vertices_to_reload.clear();
-      }
+   }
    }
 
    void batch_t::reserve( int count, bool circle, bool shared ) {
@@ -735,11 +739,15 @@ namespace gl {
    }
 
    void batch_t::_load() {
-     int i = 0;
+     if (!needs_full_upload_) {
+        return;
+     }
      for (auto &vao: vaos ) {
         vao->load();
       }
+     needs_full_upload_ = false;
    }
+
 
    void batch_t::reload(const sub_batch_t &s) {
       vertices_to_reload.push_back( s.getRange() );
@@ -753,6 +761,7 @@ namespace gl {
 
    void batch_t::clear() {
       vaos.clear();
+      needs_full_upload_ = true;
    }
 
    void shader_t::bind() const {

@@ -117,6 +117,7 @@ namespace gl {
       bool uses_circles = false;
       std::vector<range_t> vertices_to_reload;
       std::vector<range_t> indices_to_reload;
+      bool needs_full_upload_ = true;
 
    public:
       batch_t() noexcept;
