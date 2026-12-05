@@ -352,12 +352,12 @@ namespace gl {
       renderThread.wait_until_nothing_in_flight();
 
       renderThread.enqueue( [c=c,&fb, background_=background_,
-                             geo=geometries, sub_geo=sub_batch_geometries]  {
+                             geo=geometries, sub_geo=sub_batch_geometries] mutable {
          fb.bind();
          if (c) {
             fb.clear(background_.r, background_.g, background_.b, background_.a);
          }
-         for (auto g : geo) {
+         for (auto &g : geo) {
             // Add flat shader optimization
             g.shader.bind();
 
@@ -390,7 +390,7 @@ namespace gl {
          // object for all sub-batches of a given PGraphicsImpl).
          const shader_t *last_shader = nullptr;
          batch_t *last_batch = nullptr;
-         for (auto g : sub_geo) {
+         for (auto &g : sub_geo) {
             if (&g.shader != last_shader || g.batch.get() != last_batch) {
                g.shader.bind();
                g.shader.set_uniforms();
