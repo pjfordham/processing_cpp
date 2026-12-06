@@ -193,6 +193,8 @@ void PSurface::init() {
 }
 
 void PSurface::close() {
+   // Pending GL resource deletions are flushed by gl::shutdown() in main()
+   // before renderThread.shutdown(), while the context is still current.
    glfwTerminate();
 }
 

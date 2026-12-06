@@ -188,7 +188,11 @@ int main(int argc, char* argv[]) {
 
    surface.shutdown();
 
+   // Flush any pending GL resource deletions while the context is still alive
+   // and the render thread is still running. Must happen before
+   // renderThread.shutdown(), otherwise the delete task would never run.
    renderThread.wait_until_nothing_in_flight();
+
    renderThread.shutdown();
 
    PSurface::close();

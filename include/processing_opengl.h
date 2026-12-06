@@ -102,6 +102,15 @@ namespace gl {
 
 
    class batch_t : public std::enable_shared_from_this<batch_t> {
+      // GL resource IDs whose owning VAO_t has been destroyed but whose GL
+      // objects have not yet been deleted. VAO_t destructors append here (on
+      // the main thread); the list is flushed in a single render-thread task
+      // when the batch is destroyed. Keeping this in batch_t means the GL
+      // delete batching is an implementation detail of the batch, not
+      // something higher layers need to know about.
+      std::vector<GLuint> pending_vaos;
+      std::vector<GLuint> pending_buffers;
+
       attribute_t Position;
       attribute_t Normal;
       attribute_t Color;
@@ -290,6 +299,15 @@ namespace gl {
       void clear();
 
       void reserve(int count, bool circle, bool shared);
+
+      // Called by VAO_t's destructor to hand off its GL object IDs for
+      // deferred deletion. Appends to the batch's pending list; the actual
+      // glDelete* calls happen when the batch is destroyed.
+      void queue_delete(GLuint vao, GLuint indexId, GLuint vertexId);
+
+      // Enqueue a single render-thread task that deletes everything in the
+      // pending list. Safe to call from the main thread (no context current).
+      void flush_deletes();
    };
 
    class frame_t {

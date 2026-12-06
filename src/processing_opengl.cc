@@ -31,6 +31,11 @@ namespace gl {
    public:
       friend struct fmt::formatter<VAO_t>;
 
+      // The batch that owns this VAO. Set by batch_t::reserve() when the VAO
+      // is created. Used by ~VAO_t to hand its GL object IDs to the batch for
+      // deferred, batched deletion.
+      batch_t *owner = nullptr;
+
       bool attributes_bound = false;
       // Which bookkeeping path this VAO belongs to. Set once when the VAO is
       // created by reserve(); never changes afterwards. A VAO is either fully
@@ -434,7 +439,13 @@ namespace gl {
 
    batch_t::batch_t() noexcept = default;
 
-   batch_t::~batch_t() = default;
+   batch_t::~batch_t() {
+      // Flush any GL object IDs handed off by destroyed VAOs. This enqueues a
+      // single render-thread task; the batch is being destroyed on the main
+      // thread, where no context is current, so the deletes run on the render
+      // thread with the owning context current.
+      flush_deletes();
+   }
 
    batch_t::batch_t(batch_t&& x) noexcept = default;
 
@@ -505,6 +516,7 @@ namespace gl {
       if ( vaos.size() == 0 || vaos.back()->shared != shared || full ) {
          vaos.emplace_back(std::make_unique<VAO_t>());
          vaos.back()->shared = shared;
+         vaos.back()->owner = this;
       }
    }
 
@@ -862,24 +874,37 @@ namespace gl {
       glBindVertexArray(0);
    }
 
+   void batch_t::queue_delete(GLuint vao, GLuint indexId, GLuint vertexId) {
+      if (vao)      pending_vaos.push_back(vao);
+      if (indexId)  pending_buffers.push_back(indexId);
+      if (vertexId) pending_buffers.push_back(vertexId);
+   }
+
+   void batch_t::flush_deletes() {
+      if (pending_vaos.empty() && pending_buffers.empty()) {
+         return;
+      }
+      renderThread.enqueue( [vaos = std::move(pending_vaos),
+                             buffers = std::move(pending_buffers)] {
+         if (!vaos.empty()) {
+            glDeleteVertexArrays(static_cast<GLsizei>(vaos.size()), vaos.data());
+         }
+         if (!buffers.empty()) {
+            glDeleteBuffers(static_cast<GLsizei>(buffers.size()), buffers.data());
+         }
+      } );
+      pending_vaos.clear();
+      pending_buffers.clear();
+   }
+
    VAO_t::~VAO_t() {
       DEBUG_METHOD();
-      GLuint vao = this->vao;
-      GLuint indexId = this->indexId;
-      GLuint vertexId = this->vertexId;
-      renderThread.enqueue( [vao, indexId, vertexId ] {
-         if (vao) {
-            glBindVertexArray(vao);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            glBindVertexArray(0);
-            glDeleteVertexArrays(1, &vao);
-         }
-         if (indexId)
-            glDeleteBuffers(1, &indexId);
-         if (vertexId)
-            glDeleteBuffers(1, &vertexId);
-      } );
+      // Hand our GL object IDs to the owning batch for deferred, batched
+      // deletion. The batch flushes them in a single render-thread task when
+      // it is destroyed.
+      if (owner) {
+         owner->queue_delete(vao, indexId, vertexId);
+      }
    }
 
    attribute_t::attribute_t(GLuint shaderID, const std::string &attribute) {
