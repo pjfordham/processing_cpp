@@ -102,15 +102,6 @@ namespace gl {
 
 
    class batch_t : public std::enable_shared_from_this<batch_t> {
-      // GL resource IDs whose owning VAO_t has been destroyed but whose GL
-      // objects have not yet been deleted. VAO_t destructors append here (on
-      // the main thread); the list is flushed in a single render-thread task
-      // when the batch is destroyed. Keeping this in batch_t means the GL
-      // delete batching is an implementation detail of the batch, not
-      // something higher layers need to know about.
-      std::vector<GLuint> pending_vaos;
-      std::vector<GLuint> pending_buffers;
-
       attribute_t Position;
       attribute_t Normal;
       attribute_t Color;
@@ -134,8 +125,8 @@ namespace gl {
       batch_t(const batch_t& x) noexcept = delete;
       batch_t& operator=(const batch_t&) = delete;
 
-      batch_t(batch_t&& x) noexcept;
-      batch_t& operator=(batch_t&& other) noexcept;
+      batch_t(batch_t&& x) noexcept = delete;
+      batch_t& operator=(batch_t&& other) noexcept = delete;
 
       ~batch_t();
 
@@ -300,15 +291,7 @@ namespace gl {
 
       void reserve(int count, bool circle, bool shared);
 
-      // Called by VAO_t's destructor to hand off its GL object IDs for
-      // deferred deletion. Appends to the batch's pending list; the actual
-      // glDelete* calls happen when the batch is destroyed.
-      void queue_delete(GLuint vao, GLuint indexId, GLuint vertexId);
-
-      // Enqueue a single render-thread task that deletes everything in the
-      // pending list. Safe to call from the main thread (no context current).
-      void flush_deletes();
-   };
+  };
 
    class frame_t {
       struct geometry_t {
@@ -355,6 +338,7 @@ namespace gl {
       void clear();
       // Returns the number of draw calls dispatched to the render thread.
       int render(framebuffer_t &fb);
+       frame_t();
    };
 
 } // namespace gl

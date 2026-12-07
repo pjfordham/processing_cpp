@@ -22,17 +22,132 @@ progschj::ThreadPool renderThread(1);
 
 static bool enable_debug = false;
 
+static std::thread::id render_thread_id() {
+   static const std::thread::id id =
+      renderThread.enqueue([] { return std::this_thread::get_id(); }).get();
+   return id;
+}
+
+static bool on_render_thread() {
+   return std::this_thread::get_id() == render_thread_id();
+}
+
 namespace gl {
 
    class VAO_t {
-      GLuint vao = 0;
-      GLuint indexId = 0;
-      GLuint vertexId = 0;
+   public:
+      class GL {
+         GLuint vao = 0;
+         GLuint indexId = 0;
+         GLuint vertexId = 0;
+         bool attributes_bound = false;
+
+      public:
+         friend struct fmt::formatter<VAO_t::GL>;
+
+         void init() {
+            DEBUG_METHOD();
+            attributes_bound = false;
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(1, &indexId);
+            glGenBuffers(1, &vertexId);
+         }
+
+         void bind_vao() const {
+            DEBUG_METHOD();
+            glBindVertexArray(vao);
+         }
+
+         void bind_buffers() const {
+            DEBUG_METHOD();
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
+            glBindBuffer(GL_ARRAY_BUFFER, vertexId);
+         }
+
+         void bind_attributes( attribute_t Position, attribute_t Normal, attribute_t Color,
+               attribute_t Coord,  attribute_t TUnit, attribute_t MIndex,
+               attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess) {
+            DEBUG_METHOD();
+            if (!attributes_bound) {
+               bind_vao();
+               bind_buffers();
+               Position.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,position) );
+               Normal.bind_vec3( sizeof(vertex_t),  (void*)offsetof(vertex_t,normal));
+               Coord.bind_vec2( sizeof(vertex_t), (void*)offsetof(vertex_t,coord));
+               Color.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,fill));
+               TUnit.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,tunit));
+               MIndex.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,mindex));
+               Ambient.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,ambient) );
+               Specular.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,specular) );
+               Emissive.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t, emissive) );
+               Shininess.bind_float(sizeof(vertex_t), (void *)offsetof(vertex_t, shininess));
+               attributes_bound = true;
+               glBindVertexArray(0);
+            }
+         }
+
+         template <typename T>
+         static void loadBufferData(GLenum target, GLuint bufferId, const std::vector<T> &data, GLenum usage) {
+            DEBUG_METHOD();
+            glBindBuffer(target, bufferId);
+            glBufferData(target, data.size() * sizeof(T), data.data(), usage);
+         }
+
+         void load_vertex_range(const std::vector<vertex_t> &vertices, int start, int size) {
+            DEBUG_METHOD();
+            bind_buffers();
+            glBufferSubData(
+               GL_ARRAY_BUFFER,
+               start * sizeof(vertex_t),
+               size  * sizeof(vertex_t),
+               vertices.data() + start
+               );
+         }
+
+         void load_index_range(const std::vector<unsigned short> &indices, int start, int size) {
+            DEBUG_METHOD();
+            bind_buffers();
+            glBufferSubData(
+               GL_ELEMENT_ARRAY_BUFFER,
+               start * sizeof(unsigned short),
+               size  * sizeof(unsigned short),
+               indices.data() + start
+               );
+         }
+
+         void load(const std::vector<vertex_t> &vertices,const std::vector<unsigned short> &indices ) const {
+            DEBUG_METHOD();
+            loadBufferData(GL_ARRAY_BUFFER, vertexId, vertices, GL_STREAM_DRAW);
+            loadBufferData(GL_ELEMENT_ARRAY_BUFFER, indexId, indices, GL_STREAM_DRAW);
+         }
+
+         void draw_range( int offset, int count ) const {
+            DEBUG_METHOD();
+            if (count <= 0) {
+               return;
+            }
+            glBindVertexArray(vao);
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT,
+                           reinterpret_cast<const void*>(static_cast<std::size_t>(offset) * sizeof(unsigned short)));
+            glBindVertexArray(0);
+         }
+
+         void drop() {
+            DEBUG_METHOD();
+            glDeleteVertexArrays(1, &vao);
+            glDeleteBuffers(1, &indexId);
+            glDeleteBuffers(1, &vertexId);
+            vao = 0;
+            indexId = 0;
+            vertexId = 0;
+         }
+      };
+
       batch_t *owner = nullptr;
    public:
       friend struct fmt::formatter<VAO_t>;
 
-      bool attributes_bound = false;
+      GL gl;
       // Which bookkeeping path this VAO belongs to. Set once when the VAO is
       // created by reserve(); never changes afterwards. A VAO is either fully
       // legacy (counter-based, one shape per batch) or fully shared
@@ -78,18 +193,7 @@ namespace gl {
 
       VAO_t& operator=(VAO_t&& other) noexcept = delete;
 
-      void bind();
-      void bind_buffers();
-      void bind( attribute_t Position, attribute_t Normal, attribute_t Color,
-                 attribute_t Coord,    attribute_t TUnit,  attribute_t MIndex,
-                 attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess);
-      void load() const;
-      void draw() const;
-      // Draw only `count` indices starting at `offset` (in elements) from this
-      // VAO's index buffer. Used by the sub-batch path so we don't redraw the
-      // whole VAO when only one shape's geometry belongs to the caller.
-      void draw_range( int offset, int count ) const;
-      void debugPrint() const;
+       void debugPrint() const;
       ~VAO_t();
    };
 
@@ -322,6 +426,10 @@ namespace gl {
       return lights.size() != 0;
    }
 
+   frame_t::frame_t() {
+      render_thread_id();
+   }
+
    void frame_t::background(color_t b) {
       c = true;
       background_ = b;
@@ -436,16 +544,8 @@ namespace gl {
    batch_t::batch_t() noexcept = default;
 
    batch_t::~batch_t() {
-      // Flush any GL object IDs handed off by destroyed VAOs. This enqueues a
-      // single render-thread task; the batch is being destroyed on the main
-      // thread, where no context is current, so the deletes run on the render
-      // thread with the owning context current.
-      flush_deletes();
    }
 
-   batch_t::batch_t(batch_t&& x) noexcept = default;
-
-   batch_t& batch_t::operator=(batch_t&& other) noexcept = default;
 
    void batch_t::setup( const shader_t &shader ) {
       Position = shader.get_attribute("position");
@@ -464,26 +564,20 @@ namespace gl {
    }
 
    void batch_t::reload() {
-      // If we have iterms in list to reupload, reupload them now.
+      // If we have items in list to reupload, reupload them now.
       if (!vertices_to_reload.empty()) {
          auto merged = sort_and_merge(std::move(vertices_to_reload));
          vertices_to_reload.clear();
-          renderThread.enqueue( [ merged = std::move(merged),
+         renderThread.enqueue( [ merged = std::move(merged),
                                  batch = shared_from_this() ]
             {
                for (const auto& r : merged) {
                   // Bind correct VAO
                   auto &it = batch->vaos[r.vao];
-                  it->bind_buffers();
-                  glBufferSubData(
-                     GL_ARRAY_BUFFER,
-                     r.start * sizeof(vertex_t),
-                     r.size  * sizeof(vertex_t),
-                     it->vertices.data() + r.start
-                     );
+                  it->gl.load_vertex_range(it->vertices, r.start, r.size);
                }
             });
-   }
+      }
    }
 
    void batch_t::reserve( int count, bool circle, bool shared ) {
@@ -586,11 +680,8 @@ namespace gl {
    void batch_t::sub_batch_t::upload() const {
       renderThread.enqueue( [self = *this, batch = batch ] {
          auto &it = batch->vaos[ self.vao ];
-         it->bind_buffers();
-         glBufferSubData(GL_ARRAY_BUFFER, self.vertex * sizeof(vertex_t),
-                         self.getVertexCount() * sizeof(vertex_t), self.vertices_data());
-         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, self.index * sizeof(unsigned short),
-                         self.getIndexCount() * sizeof(unsigned short), self.indices_data());
+         it->gl.load_vertex_range(it->vertices, self.vertex, self.getVertexCount());
+         it->gl.load_index_range(it->indices, self.index, self.getIndexCount());
       } );
    }
 
@@ -640,7 +731,7 @@ namespace gl {
          }
          TexOffset.set(textureOffsets);
       }
-      vao->draw_range( index_offset, index_count );
+      vao->gl.draw_range( index_offset, index_count );
    }
 
    void batch_t::draw(const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
@@ -723,7 +814,7 @@ namespace gl {
             }
             TexOffset.set(textureOffsets);
          }
-         vao->draw();
+         vao->gl.draw_range(0,vao->indices.size());
       }
       if (enable_debug) {
          fmt::print("\n### GEOMETRY DUMP END   ###\n");
@@ -735,12 +826,12 @@ namespace gl {
    }
 
    void batch_t::bind(int vao) {
-       vaos[vao]->bind( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
+       vaos[vao]->gl.bind_attributes( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
    }
 
    void batch_t::bind() {
       for (auto &vao: vaos ) {
-         vao->bind( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
+         vao->gl.bind_attributes( Position, Normal, Color, Coord, TUnit, MIndex, Ambient, Specular, Emissive, Shininess );
       }
    }
 
@@ -749,7 +840,7 @@ namespace gl {
         return;
      }
      for (auto &vao: vaos ) {
-        vao->load();
+         vao->gl.load(vao->vertices,vao->indices);
       }
      needs_full_upload_ = false;
    }
@@ -778,107 +869,25 @@ namespace gl {
       DEBUG_METHOD();
       vertices.reserve(65536);
       indices.reserve(65536);
-      renderThread.enqueue( [&] {
-         glGenVertexArrays(1, &vao);
-         glGenBuffers(1, &indexId);
-         glGenBuffers(1, &vertexId);
+      renderThread.enqueue( [gl = &gl] {
+          gl->init();
       } );
    }
 
-   void VAO_t::bind() {
+
+    VAO_t::~VAO_t() {
       DEBUG_METHOD();
-      glBindVertexArray(vao);
+      // The destructor can run on the render thread (e.g. when a transient
+      // batch's last reference is released as the frame_t::render lambda's
+      // captured geometry vectors go out of scope). In that case run the GL
+      // cleanup inline rather than re-enqueuing, so we don't queue work behind
+      // the task that is currently executing.
+      if (on_render_thread()) {
+         gl.drop();
+      } else {
+         renderThread.enqueue([gl = this->gl] () mutable { gl.drop(); });
+      }
     }
-
-   void VAO_t::bind_buffers() {
-      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
-      glBindBuffer(GL_ARRAY_BUFFER, vertexId);
-   }
-
-   void VAO_t::bind( attribute_t Position, attribute_t Normal, attribute_t Color,
-                     attribute_t Coord,  attribute_t TUnit, attribute_t MIndex,
-                     attribute_t Ambient,  attribute_t Specular, attribute_t Emissive, attribute_t Shininess) {
-      DEBUG_METHOD();
-      bind();
-      if (!attributes_bound) {
-         bind_buffers();
-         Position.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,position) );
-         Normal.bind_vec3( sizeof(vertex_t),  (void*)offsetof(vertex_t,normal));
-         Coord.bind_vec2( sizeof(vertex_t), (void*)offsetof(vertex_t,coord));
-         Color.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,fill));
-         TUnit.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,tunit));
-         MIndex.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,mindex));
-         Ambient.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,ambient) );
-         Specular.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,specular) );
-         Emissive.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t, emissive) );
-         Shininess.bind_float(sizeof(vertex_t), (void *)offsetof(vertex_t, shininess));
-         attributes_bound = true;
-         glBindVertexArray(0);
-      }
-   }
-
-   template <typename T>
-   static void loadBufferData(GLenum target, GLint bufferId, const std::vector<T> &data, GLenum usage) {
-      glBindBuffer(target, bufferId);
-      glBufferData(target, data.size() * sizeof(T), data.data(), usage);
-   }
-
-   void VAO_t::load() const {
-      DEBUG_METHOD();
-      loadBufferData(GL_ARRAY_BUFFER, vertexId, vertices, GL_STREAM_DRAW);
-      loadBufferData(GL_ELEMENT_ARRAY_BUFFER, indexId, indices, GL_STREAM_DRAW);
-   }
-
-   void VAO_t::draw() const {
-      DEBUG_METHOD();
-      glBindVertexArray(vao);
-      glDrawElements(GL_TRIANGLES, indices.size(), GL_UNSIGNED_SHORT, nullptr);
-      glBindVertexArray(0);
-   }
-
-   void VAO_t::draw_range( int offset, int count ) const {
-      DEBUG_METHOD();
-      if (count <= 0) {
-         return;
-      }
-      glBindVertexArray(vao);
-      glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT,
-                     reinterpret_cast<const void*>(static_cast<std::size_t>(offset) * sizeof(unsigned short)));
-      glBindVertexArray(0);
-   }
-
-   void batch_t::queue_delete(GLuint vao, GLuint indexId, GLuint vertexId) {
-      if (vao)      pending_vaos.push_back(vao);
-      if (indexId)  pending_buffers.push_back(indexId);
-      if (vertexId) pending_buffers.push_back(vertexId);
-   }
-
-   void batch_t::flush_deletes() {
-      if (pending_vaos.empty() && pending_buffers.empty()) {
-         return;
-      }
-      renderThread.enqueue( [vaos = std::move(pending_vaos),
-                             buffers = std::move(pending_buffers)] {
-         if (!vaos.empty()) {
-            glDeleteVertexArrays(static_cast<GLsizei>(vaos.size()), vaos.data());
-         }
-         if (!buffers.empty()) {
-            glDeleteBuffers(static_cast<GLsizei>(buffers.size()), buffers.data());
-         }
-      } );
-      pending_vaos.clear();
-      pending_buffers.clear();
-   }
-
-   VAO_t::~VAO_t() {
-      DEBUG_METHOD();
-      // Hand our GL object IDs to the owning batch for deferred, batched
-      // deletion. The batch flushes them in a single render-thread task when
-      // it is destroyed.
-      if (owner) {
-         owner->queue_delete(vao, indexId, vertexId);
-      }
-   }
 
    attribute_t::attribute_t(GLuint shaderID, const std::string &attribute) {
       id = glGetAttribLocation(shaderID, attribute.c_str());
@@ -1040,6 +1049,22 @@ namespace gl {
 } // namespace gl
 
 template <>
+struct fmt::formatter<gl::VAO_t::GL> {
+   // Format the MyClass object
+   template <typename ParseContext>
+   constexpr auto parse(ParseContext& ctx) {
+      return ctx.begin();
+   }
+
+   // Maybe should separate out gl here
+   template <typename FormatContext>
+   auto format(const gl::VAO_t::GL& v, FormatContext& ctx) const {
+      return format_to(ctx.out(), "VAO:{:2} VID:{:2} IID:{:2}",
+                       v.vao, v.vertexId, v.indexId);
+   }
+};
+
+template <>
 struct fmt::formatter<gl::VAO_t> {
    // Format the MyClass object
    template <typename ParseContext>
@@ -1047,10 +1072,11 @@ struct fmt::formatter<gl::VAO_t> {
       return ctx.begin();
    }
 
+   // Maybe should separate out gl here
    template <typename FormatContext>
    auto format(const gl::VAO_t& v, FormatContext& ctx) const {
-      return format_to(ctx.out(), "VAO:{:2} VID:{:2} IID:{:2} V{:8} I{:8} Tx{:2} Tr{:2} {}",
-                       v.vao, v.vertexId, v.indexId,
+      return format_to(ctx.out(), "{} V{:8} I{:8} Tx{:2} Tr{:2} {}",
+                       v.gl,
                        v.vertices.size(), v.indices.size(), v.textures, v.transforms,
                        v.shared ? "shared" : "legacy");
    }
