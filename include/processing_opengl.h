@@ -118,6 +118,11 @@ namespace gl {
       std::vector<range_t> vertices_to_reload;
       std::vector<range_t> indices_to_reload;
       bool needs_full_upload_ = true;
+      // When true, the batch's vertex/index vectors will not be reused after
+      // the next full upload, so _load() may move them into the staging
+      // buffers instead of copying. Set for transient batches that are
+      // destroyed at the end of the frame.
+      bool transient_ = false;
 
    public:
       batch_t() noexcept;
@@ -276,6 +281,10 @@ namespace gl {
 
       void setup( const shader_t &shader );
       size_t size();
+      // Mark this batch as transient (destroyed after the current frame), so
+      // the next full upload can move rather than copy the source buffers.
+      void set_transient(bool t) { transient_ = t; }
+      bool is_transient() const { return transient_; }
       void _load();
       void load();
       void reload();

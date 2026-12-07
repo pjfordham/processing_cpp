@@ -118,20 +118,33 @@ namespace gl {
                );
          }
 
-         void load(const std::vector<vertex_t> &vertices,const std::vector<unsigned short> &indices ) {
+         // Upload the full vertex/index buffers. When direct is true the
+         // caller guarantees the source vectors will not be mutated
+         // concurrently (transient batch, already handed to the render
+         // thread), so we upload straight from them and skip the staging copy.
+         // Otherwise we copy into the member staging buffers first to decouple
+         // the upload from the caller's (possibly concurrently-mutated)
+         // vectors.
+         void load(const std::vector<vertex_t> &vertices, const std::vector<unsigned short> &indices,
+                   bool direct) {
             DEBUG_METHOD();
-            // Copy into the member CPU staging buffers first so the upload is
-            // decoupled from the caller's vectors. Reusing the members keeps
-            // their capacity across calls instead of allocating a fresh vector
-            // every upload.
-            vertex_staging.assign(vertices.begin(), vertices.end());
-            index_staging.assign(indices.begin(), indices.end());
+            const vertex_t *vdata;
+            const unsigned short *idata;
+            if (direct) {
+               vdata = vertices.data();
+               idata = indices.data();
+            } else {
+               vertex_staging.assign(vertices.begin(), vertices.end());
+               index_staging.assign(indices.begin(), indices.end());
+               vdata = vertex_staging.data();
+               idata = index_staging.data();
+            }
             glBindBuffer(GL_ARRAY_BUFFER, vertexId);
-            glBufferData(GL_ARRAY_BUFFER, vertex_staging.size() * sizeof(vertex_t),
-                         vertex_staging.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(vertex_t),
+                         vdata, GL_STREAM_DRAW);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_staging.size() * sizeof(unsigned short),
-                         index_staging.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned short),
+                         idata, GL_STREAM_DRAW);
          }
 
          void draw_range( int offset, int count ) const {
@@ -852,8 +865,12 @@ namespace gl {
      if (!needs_full_upload_) {
         return;
      }
+     // For transient batches the source vectors are owned solely by the render
+     // thread for the duration of this frame, so we can upload straight from
+     // them. Cached batches (e.g. PShape) may be mutated by the main thread
+     // while the upload runs, so they must be copied into staging first.
      for (auto &vao: vaos ) {
-         vao->gl.load(vao->vertices,vao->indices);
+         vao->gl.load(vao->vertices, vao->indices, transient_);
       }
      needs_full_upload_ = false;
    }
