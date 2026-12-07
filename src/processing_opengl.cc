@@ -28,13 +28,9 @@ namespace gl {
       GLuint vao = 0;
       GLuint indexId = 0;
       GLuint vertexId = 0;
+      batch_t *owner = nullptr;
    public:
       friend struct fmt::formatter<VAO_t>;
-
-      // The batch that owns this VAO. Set by batch_t::reserve() when the VAO
-      // is created. Used by ~VAO_t to hand its GL object IDs to the batch for
-      // deferred, batched deletion.
-      batch_t *owner = nullptr;
 
       bool attributes_bound = false;
       // Which bookkeeping path this VAO belongs to. Set once when the VAO is
@@ -72,15 +68,15 @@ namespace gl {
          return idx;
       }
 
-      VAO_t() noexcept;
+      VAO_t(batch_t *_owner, bool _shared) noexcept;
 
       VAO_t(const VAO_t& x) noexcept = delete;
 
-      VAO_t(VAO_t&& x) noexcept;
+      VAO_t(VAO_t&& x) noexcept = delete;
 
       VAO_t& operator=(const VAO_t&) noexcept = delete;
 
-      VAO_t& operator=(VAO_t&& other) noexcept;
+      VAO_t& operator=(VAO_t&& other) noexcept = delete;
 
       void bind();
       void bind_buffers();
@@ -514,9 +510,7 @@ namespace gl {
       }
 
       if ( vaos.size() == 0 || vaos.back()->shared != shared || full ) {
-         vaos.emplace_back(std::make_unique<VAO_t>());
-         vaos.back()->shared = shared;
-         vaos.back()->owner = this;
+         vaos.emplace_back(std::make_unique<VAO_t>(this, shared));
       }
    }
 
@@ -780,7 +774,7 @@ namespace gl {
       glUseProgram(programID);
    }
 
-   VAO_t::VAO_t() noexcept {
+   VAO_t::VAO_t(batch_t *_owner, bool _shared) noexcept : owner(_owner), shared(_shared) {
       DEBUG_METHOD();
       vertices.reserve(65536);
       indices.reserve(65536);
@@ -789,27 +783,6 @@ namespace gl {
          glGenBuffers(1, &indexId);
          glGenBuffers(1, &vertexId);
       } );
-   }
-
-   VAO_t::VAO_t(VAO_t&& x) noexcept : VAO_t() {
-      DEBUG_METHOD();
-      *this = std::move(x);
-   }
-
-   VAO_t& VAO_t::operator=(VAO_t&& other) noexcept {
-      DEBUG_METHOD();
-      abort();
-      std::swap(vao, other.vao);
-      std::swap(indexId, other.indexId);
-      std::swap(vertexId, other.vertexId);
-      std::swap(shared, other.shared);
-      std::swap(vertices, other.vertices);
-      std::swap(indices, other.indices);
-      std::swap(transform_slots, other.transform_slots);
-      std::swap(texture_slots, other.texture_slots);
-      std::swap(textures, other.textures);
-      std::swap(transforms, other.transforms);
-      return *this;
    }
 
    void VAO_t::bind() {
