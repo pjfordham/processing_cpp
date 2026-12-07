@@ -41,6 +41,11 @@ namespace gl {
          GLuint indexId = 0;
          GLuint vertexId = 0;
          bool attributes_bound = false;
+         // CPU-side staging buffers. Every CPU->GPU upload first copies the
+         // source data into one of these, so the GL call never reads the
+         // caller's (possibly concurrently-mutated) vector directly.
+         std::vector<vertex_t> vertex_staging;
+         std::vector<unsigned short> index_staging;
 
       public:
          friend struct fmt::formatter<VAO_t::GL>;
@@ -86,39 +91,47 @@ namespace gl {
             }
          }
 
-         template <typename T>
-         static void loadBufferData(GLenum target, GLuint bufferId, const std::vector<T> &data, GLenum usage) {
-            DEBUG_METHOD();
-            glBindBuffer(target, bufferId);
-            glBufferData(target, data.size() * sizeof(T), data.data(), usage);
-         }
 
          void load_vertex_range(const std::vector<vertex_t> &vertices, int start, int size) {
             DEBUG_METHOD();
+            // Copy the slice into the CPU staging buffer before uploading.
+            vertex_staging.assign(vertices.begin() + start, vertices.begin() + start + size);
             bind_buffers();
             glBufferSubData(
                GL_ARRAY_BUFFER,
                start * sizeof(vertex_t),
                size  * sizeof(vertex_t),
-               vertices.data() + start
+               vertex_staging.data()
                );
          }
 
          void load_index_range(const std::vector<unsigned short> &indices, int start, int size) {
             DEBUG_METHOD();
+            // Copy the slice into the CPU staging buffer before uploading.
+            index_staging.assign(indices.begin() + start, indices.begin() + start + size);
             bind_buffers();
             glBufferSubData(
                GL_ELEMENT_ARRAY_BUFFER,
                start * sizeof(unsigned short),
                size  * sizeof(unsigned short),
-               indices.data() + start
+               index_staging.data()
                );
          }
 
-         void load(const std::vector<vertex_t> &vertices,const std::vector<unsigned short> &indices ) const {
+         void load(const std::vector<vertex_t> &vertices,const std::vector<unsigned short> &indices ) {
             DEBUG_METHOD();
-            loadBufferData(GL_ARRAY_BUFFER, vertexId, vertices, GL_STREAM_DRAW);
-            loadBufferData(GL_ELEMENT_ARRAY_BUFFER, indexId, indices, GL_STREAM_DRAW);
+            // Copy into the member CPU staging buffers first so the upload is
+            // decoupled from the caller's vectors. Reusing the members keeps
+            // their capacity across calls instead of allocating a fresh vector
+            // every upload.
+            vertex_staging.assign(vertices.begin(), vertices.end());
+            index_staging.assign(indices.begin(), indices.end());
+            glBindBuffer(GL_ARRAY_BUFFER, vertexId);
+            glBufferData(GL_ARRAY_BUFFER, vertex_staging.size() * sizeof(vertex_t),
+                         vertex_staging.data(), GL_STREAM_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_staging.size() * sizeof(unsigned short),
+                         index_staging.data(), GL_STREAM_DRAW);
          }
 
          void draw_range( int offset, int count ) const {
