@@ -96,8 +96,18 @@ int main(int argc, char* argv[]) {
 
    unsigned int targetFrameTime = 1000 / setFrameRate;
 
+   // Frame pacing uses an absolute deadline advanced by a fixed period rather
+   // than sleeping for (target - elapsed) each frame. The old approach
+   // truncated elapsed time to whole milliseconds and the sleep itself
+   // overshoots, so the error accumulated and the effective rate drifted below
+   // the target (e.g. 59 instead of 60). Advancing a deadline keeps the
+   // long-term average exact.
+   const auto framePeriod = std::chrono::duration_cast<std::chrono::high_resolution_clock::duration>(
+      std::chrono::duration<double>(1.0 / setFrameRate));
+
    auto start_time = std::chrono::high_resolution_clock::now();
    auto frameRateClock = start_time;
+   auto nextFrameDeadline = start_time;
    int total_draw_calls = 0;
 
    // Main rendering loop, window is always true inside this loop
@@ -149,13 +159,18 @@ int main(int argc, char* argv[]) {
          }
       }
       PShape::gc();
-      auto endTicks = std::chrono::high_resolution_clock::now();
-      unsigned int actualFrameTime = std::chrono::duration_cast<std::chrono::milliseconds>(endTicks - startTicks).count();
 
-      // Update the screen if 16.6667ms (60 FPS) have elapsed since the last frame
-      if ( !benchmark_mode && !test_mode && actualFrameTime < targetFrameTime ) {
+      // Pace against an absolute deadline. If we've fallen behind by more than
+      // a full period (e.g. a slow frame), resync the deadline to now instead
+      // of trying to catch up with a burst of frames.
+      if ( !benchmark_mode && !test_mode ) {
          PROFILE_SCOPE("vSync");
-         std::this_thread::sleep_for(std::chrono::milliseconds(targetFrameTime - actualFrameTime));
+         nextFrameDeadline += framePeriod;
+         auto now = std::chrono::high_resolution_clock::now();
+         if (nextFrameDeadline < now) {
+            nextFrameDeadline = now;
+         }
+         std::this_thread::sleep_until(nextFrameDeadline);
       }
       if (frames == 1) break;
       else {

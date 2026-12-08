@@ -17,12 +17,36 @@
 #include "processing_opengl_shader.h"
 #include "processing_opengl_texture.h"
 #include "processing_opengl_color.h"
-#include "processing_enum.h"
-#include "processing_math.h"
 
 typedef int GLint;
 typedef unsigned int GLuint;
 
+// Enums used by the low-level OpenGL layer. Kept separate from
+// processing_enum.h so the OpenGL layer (and tests that exercise it directly)
+// can use them without pulling in the whole Processing-level enum.
+enum {
+   // Blend modes understood by gl::scene_t.
+   REPLACE,
+   BLEND,
+   ADD,
+   SUBTRACT,
+   LIGHTEST,
+   DARKEST,
+   DIFFERENCE,
+   EXCLUSION,
+   MULTIPLY,
+   SCREEN,
+
+   // Depth state hints understood by gl::scene_t::hint().
+   DISABLE_DEPTH_TEST,
+   ENABLE_DEPTH_TEST,
+   DISABLE_DEPTH_MASK,
+   ENABLE_DEPTH_MASK,
+
+   // Anti-aliasing modes understood by gl::framebuffer_t.
+   SSAA,
+   MSAA,
+};
 
 namespace gl {
 
@@ -351,6 +375,72 @@ namespace gl {
    };
 
 } // namespace gl
+
+template <>
+struct fmt::formatter<glm::vec2> {
+    // Format the MyClass object
+    template <typename ParseContext>
+    constexpr auto parse(ParseContext& ctx) {
+        return ctx.begin();
+    }
+
+    template <typename FormatContext>
+    auto format(const glm::vec2& v, FormatContext& ctx) const {
+       return fmt::format_to(ctx.out(), "{:8.2f},{:8.2f}",v.x,v.y);
+    }
+};
+
+template <>
+struct fmt::formatter<glm::vec3> {
+    // Format the MyClass object
+    template <typename ParseContext>
+    constexpr auto parse(ParseContext& ctx) {
+        return ctx.begin();
+    }
+
+    template <typename FormatContext>
+    auto format(const glm::vec3& v, FormatContext& ctx) const {
+       return fmt::format_to(ctx.out(), "{:8.2f},{:8.2f},{:8.2f}",v.x,v.y,v.z);
+    }
+};
+
+template <>
+struct fmt::formatter<glm::vec4> {
+    // Format the MyClass object
+    template <typename ParseContext>
+    constexpr auto parse(ParseContext& ctx) {
+        return ctx.begin();
+    }
+
+    template <typename FormatContext>
+    auto format(const glm::vec4& v, FormatContext& ctx) const {
+       return fmt::format_to(ctx.out(), "{:8.2f},{:8.2f},{:8.2f},{:8.2f}",v.x,v.y,v.z,v.w);
+    }
+};
+
+template <>
+struct fmt::formatter<glm::mat4> {
+    // Format the glm::mat4 object
+    template <typename ParseContext>
+    constexpr auto parse(ParseContext& ctx) {
+        return ctx.begin();
+    }
+
+    template <typename FormatContext>
+    auto format(const glm::mat4& m, FormatContext& ctx) const {
+        return fmt::format_to(ctx.out(),
+            "[\n"
+            "  {:8.2f}, {:8.2f}, {:8.2f}, {:8.2f}\n"
+            "  {:8.2f}, {:8.2f}, {:8.2f}, {:8.2f}\n"
+            "  {:8.2f}, {:8.2f}, {:8.2f}, {:8.2f}\n"
+            "  {:8.2f}, {:8.2f}, {:8.2f}, {:8.2f}\n"
+            "]",
+            m[0][0], m[0][1], m[0][2], m[0][3],
+            m[1][0], m[1][1], m[1][2], m[1][3],
+            m[2][0], m[2][1], m[2][2], m[2][3],
+            m[3][0], m[3][1], m[3][2], m[3][3]);
+    }
+};
 
 template <>
 struct fmt::formatter<gl::vertex_t> {

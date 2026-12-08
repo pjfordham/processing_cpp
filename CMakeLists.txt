@@ -331,6 +331,28 @@ function(ADD_EXAMPLE file_path)
 
 endfunction()
 
+# Standalone smoke test for the low-level OpenGL layer. Links only the
+# OpenGL/GLFW/glad/glm/fmt pieces plus the render thread, bypassing
+# PShape/PGraphics/PSurface entirely.
+add_executable(opengl_test
+  src/opengl_test.cc
+  src/processing_opengl.cc
+  src/processing_opengl_shader.cc
+  src/processing_opengl_texture.cc
+  src/processing_opengl_framebuffer.cc
+  external/glad/src/glad.c
+)
+target_include_directories(opengl_test PRIVATE
+  include
+  external/glad/include
+  ${threadpool_SOURCE_DIR}
+)
+target_link_libraries(opengl_test PRIVATE
+  glfw
+  glm::glm
+  fmt::fmt
+)
+
 # Add all the examples targets
 file(GLOB_RECURSE files_to_process CONFIGURE_DEPENDS "./examples/*.cc")
 foreach(file_path ${files_to_process})

@@ -6,7 +6,6 @@
 #include <string>
 #include <fmt/core.h>
 
-#include "processing_enum.h"
 #include "processing_opengl_shader.h"
 
 typedef unsigned int GLuint;

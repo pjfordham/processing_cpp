@@ -3,7 +3,6 @@
 #include <fmt/core.h>
 #include <GLFW/glfw3.h>
 
-#include "processing_enum.h"
 #include "processing_opengl.h"
 #include "processing_opengl_framebuffer.h"
 #include "processing_debug.h"

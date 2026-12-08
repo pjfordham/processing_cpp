@@ -20,22 +20,6 @@ enum {
    LANDSCAPE,
    PORTRAIT,
 
-   DISABLE_DEPTH_TEST,
-   ENABLE_DEPTH_TEST,
-   DISABLE_DEPTH_MASK,
-   ENABLE_DEPTH_MASK,
-
-   REPLACE,
-   BLEND,
-   ADD,
-   SUBTRACT,
-   LIGHTEST,
-   DARKEST,
-   DIFFERENCE,
-   EXCLUSION,
-   MULTIPLY,
-   SCREEN,
-
    TOP,
    LEFT,
    RIGHT,
@@ -90,8 +74,6 @@ enum {
    DIAMETER,
    NORMAL,
    IMAGE,
-   SSAA,
-   MSAA,
 };
 
 
