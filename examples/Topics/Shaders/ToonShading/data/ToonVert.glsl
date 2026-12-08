@@ -4,13 +4,14 @@
 
 #define PROCESSING_LIGHT_SHADER
 
-uniform mat4 modelview;
-uniform mat4 transform;
-uniform mat3 normalMatrix;
+in int mindex;
+uniform mat4 PVmatrix;
+uniform mat4 Mmatrix[16];
+uniform mat3 Nmatrix[16];
 
 uniform vec3 lightNormal[8];
+in vec3 position;
 
-attribute vec4 vertex;
 attribute vec3 normal;
 
 varying vec3 vertNormal;
@@ -18,14 +19,14 @@ varying vec3 vertLightDir;
 
 void main() {
   // Vertex in clip coordinates
-  gl_Position = transform * vertex;
-  
+  gl_Position = PVmatrix * Mmatrix[mindex] * vec4(position,1.0);
+
   // Normal vector in eye coordinates is passed
   // to the fragment shader
-  vertNormal = normalize(normalMatrix * normal);
-  
+  vertNormal = normalize(Nmatrix[mindex] * normal);
+
   // Assuming that there is only one directional light.
   // Its normal vector is passed to the fragment shader
-  // in order to perform per-pixel lighting calculation.  
-  vertLightDir = -lightNormal[0]; 
+  // in order to perform per-pixel lighting calculation.
+  vertLightDir = -lightNormal[0];
 }
