@@ -324,18 +324,31 @@ void textSize(int size) {
 }
 
 
-static std::vector<std::weak_ptr<PFontImpl>> &fontHandles() {
-   static std::vector<std::weak_ptr<PFontImpl>> handles;
+static std::vector<std::shared_ptr<PFontImpl>> &fontHandles() {
+   static std::vector<std::shared_ptr<PFontImpl>> handles;
    return handles;
 }
 
 static void PFont_releaseAllFonts() {
    for (const auto &i : fontHandles()) {
-      if (auto p = i.lock()) {
-         p->releaseFace();
-      }
+      i->releaseFace();
    }
 }
+
+PFont createFont(const char *name, int size) {
+   if (fontHandles().size() > 256) {
+      PFont_releaseAllFonts();
+      fontHandles().clear();
+   }
+
+   for (const auto &p : fontHandles()) {
+      if (strcmp(name, p->name) == 0 && size == p->size) {
+         return {p};
+      }
+   }
+   return {name, size};
+}
+
 
 void PFont::init() {
    FT_Error err = FT_Init_FreeType(&ft);
@@ -359,7 +372,11 @@ PFont::~PFont() = default;
 
 PFont::PFont(const char *name_, int size_)
    : impl(std::make_shared<PFontImpl>(name_,size_)) {
-   fontHandles().push_back( impl );
+  fontHandles().push_back( impl );
+}
+
+PFont::PFont(std::shared_ptr<PFontImpl> _impl)
+   : impl(std::move(_impl)) {
 }
 
 const char *PFont::getName() const {

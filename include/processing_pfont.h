@@ -24,6 +24,7 @@ public:
    ~PFont();
 
    PFont(const char *name_, int size_);
+   PFont(std::shared_ptr<PFontImpl> impl);
 
    const char *getName() const;
 
@@ -37,9 +38,7 @@ public:
 
 extern PFont currentFont;
 
-inline PFont createFont(const char *name, int size) {
-   return {name, size};
-}
+PFont createFont(const char *name, int size);
 
 void textFont(PFont font);
 void textSize(int size);
