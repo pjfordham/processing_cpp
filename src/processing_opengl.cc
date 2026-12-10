@@ -32,7 +32,64 @@ static bool on_render_thread() {
    return std::this_thread::get_id() == render_thread_id();
 }
 
+// A set of GL object ids (one VAO + two buffers) that can be reused.
+struct gl_object_set_t {
+   GLuint vao = 0;
+   GLuint indexId = 0;
+   GLuint vertexId = 0;
+};
+
+// Per-surface pools of GL object sets returned by drop() and reused by init().
+// This avoids the churn of creating and destroying GL objects every frame: a
+// VAO_t that goes away hands its ids back here, and the next VAO_t that is
+// created takes them instead of calling glGen*. Only touched on the render
+// thread.
+//
+// The pool is keyed by the current GL context (surface). The GL context is
+// shared between surfaces, so pooling across surfaces would let a VAO/VBO set
+// released by one surface be reused by another surface's batch, aliasing the
+// two surfaces' GL objects and corrupting rendering. Keeping a separate pool
+// per surface means a released set is only ever reused by the same surface.
+static std::unordered_map<const void *, std::vector<gl_object_set_t>> gl_object_pools;
+
+// The GL context (surface) that is currently current on the render thread.
+// Set by PSurface::makeContextCurrent() before any GL work for that surface is
+// enqueued. Only touched on the render thread.
+static const void *current_context = nullptr;
+
+// Take a set of GL object ids from the current surface's pool, or generate a
+// fresh one if the pool is empty. Must be called on the render thread.
+static gl_object_set_t acquire_gl_objects() {
+   auto &pool = gl_object_pools[current_context];
+   if (!pool.empty()) {
+      gl_object_set_t s = pool.back();
+      pool.pop_back();
+      return s;
+   }
+   gl_object_set_t s;
+   glGenVertexArrays(1, &s.vao);
+   glGenBuffers(1, &s.indexId);
+   glGenBuffers(1, &s.vertexId);
+   return s;
+}
+
+// Return a set of GL object ids to the current surface's pool for reuse. Must
+// be called on the render thread.
+static void release_gl_objects(const gl_object_set_t &s) {
+   if (s.vao != 0 || s.indexId != 0 || s.vertexId != 0) {
+      gl_object_pools[current_context].push_back(s);
+   }
+}
+
 namespace gl {
+
+   void set_current_context_id(const void *id) {
+      current_context = id;
+   }
+
+   const void *current_context_id() {
+      return current_context;
+   }
 
    class VAO_t {
    public:
@@ -53,9 +110,12 @@ namespace gl {
          void init() {
             DEBUG_METHOD();
             attributes_bound = false;
-            glGenVertexArrays(1, &vao);
-            glGenBuffers(1, &indexId);
-            glGenBuffers(1, &vertexId);
+            // Reuse a pooled set of GL objects if one is available, otherwise
+            // generate fresh ones.
+            gl_object_set_t s = acquire_gl_objects();
+            vao = s.vao;
+            indexId = s.indexId;
+            vertexId = s.vertexId;
          }
 
          void bind_vao() const {
@@ -160,9 +220,9 @@ namespace gl {
 
          void drop() {
             DEBUG_METHOD();
-            glDeleteVertexArrays(1, &vao);
-            glDeleteBuffers(1, &indexId);
-            glDeleteBuffers(1, &vertexId);
+            // Hand the ids back to the pool for reuse instead of deleting
+            // them. The next VAO_t::init() will pick them up.
+            release_gl_objects(gl_object_set_t{ vao, indexId, vertexId });
             vao = 0;
             indexId = 0;
             vertexId = 0;

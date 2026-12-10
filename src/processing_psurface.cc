@@ -285,6 +285,10 @@ void PSurface::construct(PSurface *main) {
 
 void PSurface::makeContextCurrent() {
    glfwMakeContextCurrent(window);
+   // Record which surface is current on the render thread so the GL object
+   // pool can be kept per surface. The GL context is shared between surfaces,
+   // so pooled VAOs/VBOs must not be reused across surfaces.
+   gl::set_current_context_id(window);
    static bool GLAD = true;
    if (GLAD) {
       //  Initialize GLAD for OpenGL function loading

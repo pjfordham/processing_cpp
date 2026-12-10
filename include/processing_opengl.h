@@ -118,6 +118,15 @@ namespace gl {
    class framebuffer_t;
    class batch_t;
 
+   // Identify the GL context (surface) that is currently current on the render
+   // thread. The GL context is shared between surfaces, so pooled GL objects
+   // must not be reused across surfaces: a VAO/VBO set released by one surface
+   // would alias the GL objects of another surface's batch. The pool is
+   // therefore keyed by this id. Set by PSurface::makeContextCurrent() before
+   // any GL work for that surface is enqueued.
+   void set_current_context_id(const void *id);
+   const void *current_context_id();
+
    typedef std::shared_ptr<batch_t> batch_t_ptr;
 
    struct range_t {
