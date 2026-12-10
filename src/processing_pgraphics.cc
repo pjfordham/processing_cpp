@@ -566,8 +566,19 @@ public:
    }
 
    void box(float w, float h, float d) {
-      auto b =  createBox(w,h,d);
-      shape( b );
+      // Reuse a single unit box (1x1x1) and scale it to the requested size
+      // instead of rebuilding the geometry on every call.
+      flat_style_t style = _shape.getStyle().resolve_style(default_style);
+      if (style.stroke_enabled) {
+         PShape unit_box = createBox(w, h, d);
+         shape( unit_box );
+      } else {
+         static PShape unit_box = createBox(1, 1, 1);
+         pushMatrix();
+         _shape.scale(w, h, d);
+         shape(unit_box);
+         popMatrix();
+       }
    }
 
    void sphereDetail(float ures, float vres) {
@@ -625,8 +636,28 @@ public:
    }
 
    void sphere(float radius) {
-      PShape sphere = createSphere(radius);
-      shape( sphere );
+      // Reuse a cached unit sphere (radius 1) and scale it to the requested
+      // radius instead of rebuilding the geometry on every call. The cache is
+      // keyed on the current sphere detail so it is rebuilt only when the
+      // tessellation changes.
+      flat_style_t style = _shape.getStyle().resolve_style(default_style);
+      if (style.stroke_enabled) {
+         PShape unit_sphere = createSphere(radius);
+         shape( unit_sphere );
+      } else {
+         static PShape unit_sphere;
+         static float cached_ures = -1;
+         static float cached_vres = -1;
+         if (unit_sphere == PShape() || cached_ures != xsphere_ures || cached_vres != xsphere_vres) {
+            unit_sphere = createSphere(1);
+            cached_ures = xsphere_ures;
+            cached_vres = xsphere_vres;
+         }
+         pushMatrix();
+         _shape.scale(radius, radius, radius);
+         shape( unit_sphere );
+         popMatrix();
+         }
    }
 
    // // Doesn't work becuase we need to flip the texture on Y axis
