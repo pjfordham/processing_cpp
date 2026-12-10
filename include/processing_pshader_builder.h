@@ -1,10 +1,12 @@
 #ifndef PROCESSING_PSHADER_BUILDER_H
 #define PROCESSING_PSHADER_BUILDER_H
 
+#include <charconv>
 #include <memory>
 #include <vector>
 #include <set>
 #include <fmt/core.h>
+#include <fmt/format.h>
 
 struct GLSL_Type {
    enum type_ {
@@ -114,6 +116,7 @@ struct GLSL_Uniform {
    GLSL_Type type;
    std::string name;
    int dimension; // zero mean not an array, or maybe 1 does
+    std::string print() const  { return name; };
    std::string declarationLine() const {
       if (dimension > 1)
          return fmt::format("uniform {} {}[{}];", type.toString(), name, dimension);
@@ -121,8 +124,10 @@ struct GLSL_Uniform {
          return fmt::format("uniform {} {};", type.toString(), name);
    }
 
-
+   GLSL_Expr operator[](const GLSL_Expr &b);
 };
+
+
 
 template <typename T>
 std::set<T> operator+(const std::set<T>& set1, const std::set<T>& set2) {
@@ -182,6 +187,9 @@ struct GLSL_Expr {
    }
    static GLSL_Expr vec3tovec4(const GLSL_Expr &a) {
       return { {a.uses}, {}, {}, fmt::format("vec4({},1.0)",a.print())};
+   }
+   static GLSL_Expr Index(const GLSL_Uniform &u, const GLSL_Expr &b) {
+       return {{ b.uses}, {}, {{u}}, fmt::format("{}[{}]",u.print(), b.print())};
    }
    static GLSL_Expr Equals(const GLSL_Output &a, const GLSL_Expr &b) {
       return { {b.uses},{a},{b.uniforms}, fmt::format("{} = {};", a.name, b.print()) };
@@ -272,5 +280,8 @@ struct Shader {
       return shader;
    }
 };
+GLSL_Expr GLSL_Uniform::operator[](const GLSL_Expr &b) {
+    return GLSL_Expr::Index(*this,b);
+}
 
 #endif

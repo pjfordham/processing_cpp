@@ -13,13 +13,15 @@ void setup() {
 
    GLSL_Input position{GLSL_Type::VEC3, "position", GLSL_Interpolation::NONE };
    GLSL_Input color {GLSL_Type::VEC4, "color", GLSL_Interpolation::NONE };
+   GLSL_Input mIndex {GLSL_Type::INT, "mindex", GLSL_Interpolation::NONE };
    GLSL_Output vertColor{GLSL_Type::VEC4, "vertColor", GLSL_Interpolation::SMOOTH };
    GLSL_Output gl_Position{GLSL_Type::VEC4, "gl_Position", GLSL_Interpolation::SMOOTH };
-   GLSL_Uniform transformMatrix{GLSL_Type::MAT4, "transformMatrix",  1};
+   GLSL_Uniform pvMatrix{GLSL_Type::MAT4, "PVmatrix",  1};
+   GLSL_Uniform mMatrix{GLSL_Type::MAT4, "Mmatrix",  16};
    GLSL_Function vec4{"vec4"};
 
    Shader basicVertex {{
-         gl_Position = transformMatrix * vec4(position,1.0f) ,
+         gl_Position = pvMatrix * mMatrix[mIndex] * vec4(position,1.0f) ,
          vertColor = color,
       }};
 
@@ -35,16 +37,71 @@ void setup() {
 
    fmt::print("Vertex Shader:\n\n{}\n\n\nFragment Shader:\n\n{}\n", basicVertexShader, basicFragmentShader);
    basic = PShader(0, basicVertexShader.c_str(), basicFragmentShader.c_str());
-   noStroke();
-   fill(0, 1);
    shader(basic);
+
+   noStroke();
+   colorMode(RGB, 1);
 }
 
-void draw() {
-   background(255);
-   for (int i = 0; i < 50000; i++) {
-      float x = random(width);
-      float y = random(height);
-      rect(x, y, 30, 30);
-   }
+float xmag, ymag = 0;
+float newXmag, newYmag = 0;
+
+void draw()  {
+  background(0.5);
+
+  pushMatrix();
+  translate(width/2, height/2, -30);
+
+  newXmag = (float)mouseX/float(width) * TWO_PI;
+  newYmag = (float)mouseY/float(height) * TWO_PI;
+
+  float diff = xmag-newXmag;
+  if (abs(diff) >  0.01) {
+    xmag -= diff/4.0;
+  }
+
+  diff = ymag-newYmag;
+  if (abs(diff) >  0.01) {
+    ymag -= diff/4.0;
+  }
+
+  rotateX(-ymag);
+  rotateY(-xmag);
+
+  scale(90);
+  beginShape(QUADS);
+
+  fill(0, 1, 1); vertex(-1,  1,  1);
+  fill(1, 1, 1); vertex( 1,  1,  1);
+  fill(1, 0, 1); vertex( 1, -1,  1);
+  fill(0, 0, 1); vertex(-1, -1,  1);
+
+  fill(1, 1, 1); vertex( 1,  1,  1);
+  fill(1, 1, 0); vertex( 1,  1, -1);
+  fill(1, 0, 0); vertex( 1, -1, -1);
+  fill(1, 0, 1); vertex( 1, -1,  1);
+
+  fill(1, 1, 0); vertex( 1,  1, -1);
+  fill(0, 1, 0); vertex(-1,  1, -1);
+  fill(0, 0, 0); vertex(-1, -1, -1);
+  fill(1, 0, 0); vertex( 1, -1, -1);
+
+  fill(0, 1, 0); vertex(-1,  1, -1);
+  fill(0, 1, 1); vertex(-1,  1,  1);
+  fill(0, 0, 1); vertex(-1, -1,  1);
+  fill(0, 0, 0); vertex(-1, -1, -1);
+
+  fill(0, 1, 0); vertex(-1,  1, -1);
+  fill(1, 1, 0); vertex( 1,  1, -1);
+  fill(1, 1, 1); vertex( 1,  1,  1);
+  fill(0, 1, 1); vertex(-1,  1,  1);
+
+  fill(0, 0, 0); vertex(-1, -1, -1);
+  fill(1, 0, 0); vertex( 1, -1, -1);
+  fill(1, 0, 1); vertex( 1, -1,  1);
+  fill(0, 0, 1); vertex(-1, -1,  1);
+
+  endShape();
+
+  popMatrix();
 }
