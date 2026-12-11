@@ -335,6 +335,80 @@ namespace gl {
 
   };
 
+   // A single vertex of a screen-space expanded polyline. Each polyline point
+   // is submitted as two vertices (one per side of the line). The vertex
+   // shader projects the point and its two neighbours, computes the miter
+   // direction from the two adjacent segment normals, and offsets the vertex
+   // by (weight/2 + 1) pixels along that miter. This is the same technique
+   // Java Processing uses: a continuous triangle strip where each interior
+   // vertex is offset along the miter, so joins fall out naturally with no
+   // separate join geometry. The fragment shader fades the alpha across the
+   // 1px anti-aliasing margin. Butt caps only.
+   struct line_vertex_t {
+      glm::vec3 position;   // this polyline point
+      glm::vec3 prev;       // previous point (== position at the start)
+      glm::vec3 next;       // next point (== position at the end)
+      color_t fill;
+      float weight;         // stroke width in pixels
+      int mindex;           // transform slot
+      int tunit;            // texture slot (unused for now)
+      float side;           // -1 or +1, which side of the centerline
+   };
+
+   // Batch of screen-space lines. Owns its own VAO/VBO and shader. Kept
+   // separate from batch_t so the triangle path is untouched.
+   class line_batch_t {
+      attribute_t Position;
+      attribute_t Prev;
+      attribute_t Next;
+      attribute_t Color;
+      attribute_t Weight;
+      attribute_t MIndex;
+      attribute_t TUnit;
+      attribute_t Side;
+      uniform_t Mmatrix;
+      uniform_t Viewport;
+      GLuint vao = 0;
+      GLuint vbo = 0;
+      std::vector<line_vertex_t> vertices;
+      // One entry per polyline: the [start, start+count) range of vertices that
+      // form a single triangle strip. Each polyline is drawn separately so
+      // independent segments/polylines are not stitched together.
+      struct strip_range_t { int start; int count; };
+      std::vector<strip_range_t> strips;
+      bool needs_upload = true;
+
+   public:
+      line_batch_t();
+      ~line_batch_t();
+
+      line_batch_t(const line_batch_t&) = delete;
+      line_batch_t& operator=(const line_batch_t&) = delete;
+
+      // Append one segment. weight is in pixels. mindex selects the transform
+      // slot in the Mmatrix uniform array.
+      void add_segment(const glm::vec3 &a, const glm::vec3 &b,
+                       const color_t &c, float weight, int mindex, int tunit = -1);
+
+      // Append a connected polyline as a triangle strip. Each point becomes two
+      // vertices (one per side); interior vertices are offset along the miter
+      // so joins are seamless. `points` must contain at least two vertices.
+      void add_polyline(const std::vector<glm::vec3> &points,
+                        const color_t &c, float weight, int mindex, int tunit = -1);
+
+      void clear();
+
+      size_t vertex_count() const { return vertices.size(); }
+
+      // Bind the framebuffer, shader and scene, upload any pending vertices,
+      // set the transform/viewport uniforms and issue the draw. All work is
+      // dispatched to the render thread. viewport is the framebuffer size in
+      // pixels.
+      void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                  const std::vector<glm::mat4> &transforms,
+                  int viewport_w, int viewport_h);
+   };
+
    class frame_t {
       struct geometry_t {
          batch_t_ptr batch;

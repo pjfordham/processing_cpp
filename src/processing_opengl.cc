@@ -2,6 +2,7 @@
 #include <ranges>
 #include <concepts>
 #include <algorithm>
+#include <cstddef>
 
 #include "glad/glad.h"
 #include <GLFW/glfw3.h>
@@ -949,6 +950,226 @@ namespace gl {
    void batch_t::clear() {
       vaos.clear();
       needs_full_upload_ = true;
+   }
+
+   static const char *lineVertexShader = R"glsl(
+#version 400
+in vec3 position;
+in vec3 prev;
+in vec3 next;
+in vec4 color;
+in float weight;
+in int mindex;
+in int tunit;
+in float side;
+
+uniform mat4 PVmatrix;
+uniform mat4 Mmatrix[16];
+uniform vec2 viewport;
+
+out vec4 vertColor;
+out vec2 vScreenPos;
+out vec2 vScreenA;
+out vec2 vScreenB;
+out float vhalfW;
+flat out int vertTindex;
+
+vec2 to_screen(vec4 clip) {
+   return (clip.xy / clip.w) * viewport * 0.5;
+}
+
+void main() {
+   mat4 M = Mmatrix[mindex];
+   vec4 clipP = PVmatrix * M * vec4(position, 1.0);
+   vec4 clipPrev = PVmatrix * M * vec4(prev, 1.0);
+   vec4 clipNext = PVmatrix * M * vec4(next, 1.0);
+
+   vec2 screenP = to_screen(clipP);
+   vec2 screenPrev = to_screen(clipPrev);
+   vec2 screenNext = to_screen(clipNext);
+
+   // Normal of the incoming and outgoing segments. At the ends prev/next equal
+   // position, so the corresponding direction is degenerate; fall back to the
+   // other segment's normal so the end vertices are offset perpendicular to
+   // the single segment they belong to (butt cap).
+   vec2 d0 = screenP - screenPrev;
+   vec2 d1 = screenNext - screenP;
+   float l0 = length(d0);
+   float l1 = length(d1);
+   vec2 n0 = l0 > 1e-6 ? vec2(-d0.y, d0.x) / l0 : vec2(0.0);
+   vec2 n1 = l1 > 1e-6 ? vec2(-d1.y, d1.x) / l1 : vec2(0.0);
+   if (l0 <= 1e-6) n0 = n1;
+   if (l1 <= 1e-6) n1 = n0;
+
+   // Miter direction is the normalized sum of the two normals; the miter
+   // length is halfW / cos(theta/2) = halfW / dot(miter, n0). Clamp the scale
+   // to avoid spikes at very sharp corners.
+   vec2 miter = n0 + n1;
+   float mlen = length(miter);
+   miter = mlen > 1e-6 ? miter / mlen : n0;
+   float scale = 1.0 / max(dot(miter, n0), 0.25);
+
+   float halfW = weight * 0.5;
+   float expand = halfW + 1.0;
+
+   vec2 offsetPx = miter * expand * scale * side;
+   vec2 offsetNdc = offsetPx / (viewport * 0.5);
+
+   gl_Position = clipP;
+   gl_Position.xy += offsetNdc * clipP.w;
+
+   // Screen-space position of this vertex (after the offset), and the segment
+   // it belongs to, so the fragment shader can compute the true perpendicular
+   // distance to the centerline. For interior vertices we use the outgoing
+   // segment; the miter offset already places the vertex correctly for both.
+   vScreenPos = screenP + offsetPx;
+   vScreenA = screenP;
+   vScreenB = (l1 > 1e-6) ? screenNext : screenPrev;
+   vhalfW = halfW;
+   vertColor = color;
+   vertTindex = tunit;
+}
+)glsl";
+
+   static const char *lineFragmentShader = R"glsl(
+#version 400
+in vec4 vertColor;
+in vec2 vScreenPos;
+in vec2 vScreenA;
+in vec2 vScreenB;
+in float vhalfW;
+flat in int vertTindex;
+out vec4 fragColor;
+
+void main() {
+   vec2 dir = vScreenB - vScreenA;
+   float len = length(dir);
+   dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
+   vec2 normal = vec2(-dir.y, dir.x);
+   float d = abs(dot(vScreenPos - vScreenA, normal));
+   float aa = 1.0 - smoothstep(vhalfW - 0.5, vhalfW + 0.5, d);
+   if (aa <= 0.0) discard;
+   fragColor = vec4(vertColor.rgb, vertColor.a * aa);
+}
+)glsl";
+
+   line_batch_t::line_batch_t() = default;
+
+   line_batch_t::~line_batch_t() {
+      if (vao || vbo) {
+         GLuint v = vao, b = vbo;
+         renderThread.enqueue([v, b] {
+            if (v) glDeleteVertexArrays(1, &v);
+            if (b) glDeleteBuffers(1, &b);
+         });
+      }
+   }
+
+   void line_batch_t::add_segment(const glm::vec3 &a, const glm::vec3 &b,
+                                  const color_t &c, float weight, int mindex, int tunit) {
+      add_polyline({ a, b }, c, weight, mindex, tunit);
+   }
+
+   void line_batch_t::add_polyline(const std::vector<glm::vec3> &points,
+                                   const color_t &c, float weight, int mindex, int tunit) {
+      if (points.size() < 2) {
+         return;
+      }
+
+      // Emit two vertices per point (one per side) as a triangle strip. Each
+      // vertex carries its neighbours so the vertex shader can compute the
+      // miter. The strip is drawn with GL_TRIANGLE_STRIP, so the vertices must
+      // be in the order L0, R0, L1, R1, ... The side sign alternates so the
+      // strip winds consistently.
+      int start = static_cast<int>(vertices.size());
+      for (size_t i = 0; i < points.size(); ++i) {
+         const glm::vec3 &p = points[i];
+         const glm::vec3 &prev = (i == 0) ? p : points[i - 1];
+         const glm::vec3 &next = (i + 1 == points.size()) ? p : points[i + 1];
+         vertices.push_back({ p, prev, next, c, weight, mindex, tunit, -1.0f });
+         vertices.push_back({ p, prev, next, c, weight, mindex, tunit, +1.0f });
+      }
+      // Record this polyline as its own strip so it is drawn independently of
+      // any other segments/polylines in the batch.
+      strips.push_back({ start, static_cast<int>(vertices.size()) - start });
+      needs_upload = true;
+   }
+
+   void line_batch_t::clear() {
+      vertices.clear();
+      strips.clear();
+      needs_upload = true;
+   }
+
+   void line_batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                             const std::vector<glm::mat4> &transforms,
+                             int viewport_w, int viewport_h) {
+      if (vertices.empty()) {
+         return;
+      }
+
+      // Serialize with the previous frame so the dirty flag and the vertex
+      // snapshot below are safe.
+      renderThread.wait_until_nothing_in_flight();
+
+      bool upload = needs_upload;
+      needs_upload = false;
+
+      renderThread.enqueue([this, &fb, &scene, &shader, transforms,
+                            upload, verts = vertices, strips = strips,
+                            viewport_w, viewport_h]() mutable {
+         fb.bind();
+         shader.bind();
+         scene.setup(shader);
+         scene.set();
+
+         // Lines are a 2D screen-space overlay: disable depth so they are not
+         // rejected against geometry already drawn at the same depth.
+         glDisable(GL_DEPTH_TEST);
+         glDepthMask(GL_FALSE);
+
+         Position = shader.get_attribute("position");
+         Prev = shader.get_attribute("prev");
+         Next = shader.get_attribute("next");
+         Color = shader.get_attribute("color");
+         Weight = shader.get_attribute("weight");
+         MIndex = shader.get_attribute("mindex");
+         TUnit = shader.get_attribute("tunit");
+         Side = shader.get_attribute("side");
+         Mmatrix = shader.get_uniform("Mmatrix");
+         Viewport = shader.get_uniform("viewport");
+
+         if (!vao) {
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(1, &vbo);
+         }
+
+         glBindVertexArray(vao);
+         glBindBuffer(GL_ARRAY_BUFFER, vbo);
+         if (upload) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         verts.size() * sizeof(line_vertex_t),
+                         verts.data(), GL_STREAM_DRAW);
+         }
+         Position.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, position));
+         Prev.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, prev));
+         Next.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, next));
+         Color.bind_vec4(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, fill));
+         Weight.bind_float(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, weight));
+         MIndex.bind_int(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, mindex));
+         TUnit.bind_int(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, tunit));
+         Side.bind_float(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, side));
+
+         Mmatrix.set(transforms);
+         Viewport.set(glm::vec2(viewport_w, viewport_h));
+
+         // Draw each polyline as its own triangle strip so independent
+         // segments/polylines are not stitched together.
+         for (const auto &s : strips) {
+            glDrawArrays(GL_TRIANGLE_STRIP, s.start, s.count);
+         }
+         glBindVertexArray(0);
+      });
    }
 
    void shader_t::bind() const {

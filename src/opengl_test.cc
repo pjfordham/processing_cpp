@@ -24,6 +24,98 @@
 #include "processing_opengl_texture.h"
 #include "processing_task_queue.h"
 
+// Screen-space line shader. Mirrors the one built into line_batch_t::render so
+// the test exercises the same vertex/fragment logic.
+static const char *line_vertex_src = R"(
+#version 400
+in vec3 position;
+in vec3 prev;
+in vec3 next;
+in vec4 color;
+in float weight;
+in int mindex;
+in int tunit;
+in float side;
+
+uniform mat4 PVmatrix;
+uniform mat4 Mmatrix[16];
+uniform vec2 viewport;
+
+out vec4 vertColor;
+out vec2 vScreenPos;
+out vec2 vScreenA;
+out vec2 vScreenB;
+out float vhalfW;
+flat out int vertTindex;
+
+vec2 to_screen(vec4 clip) {
+   return (clip.xy / clip.w) * viewport * 0.5;
+}
+
+void main() {
+   mat4 M = Mmatrix[mindex];
+   vec4 clipP = PVmatrix * M * vec4(position, 1.0);
+   vec4 clipPrev = PVmatrix * M * vec4(prev, 1.0);
+   vec4 clipNext = PVmatrix * M * vec4(next, 1.0);
+
+   vec2 screenP = to_screen(clipP);
+   vec2 screenPrev = to_screen(clipPrev);
+   vec2 screenNext = to_screen(clipNext);
+
+   vec2 d0 = screenP - screenPrev;
+   vec2 d1 = screenNext - screenP;
+   float l0 = length(d0);
+   float l1 = length(d1);
+   vec2 n0 = l0 > 1e-6 ? vec2(-d0.y, d0.x) / l0 : vec2(0.0);
+   vec2 n1 = l1 > 1e-6 ? vec2(-d1.y, d1.x) / l1 : vec2(0.0);
+   if (l0 <= 1e-6) n0 = n1;
+   if (l1 <= 1e-6) n1 = n0;
+
+   vec2 miter = n0 + n1;
+   float mlen = length(miter);
+   miter = mlen > 1e-6 ? miter / mlen : n0;
+   float scale = 1.0 / max(dot(miter, n0), 0.25);
+
+   float halfW = weight * 0.5;
+   float expand = halfW + 1.0;
+
+   vec2 offsetPx = miter * expand * scale * side;
+   vec2 offsetNdc = offsetPx / (viewport * 0.5);
+
+   gl_Position = clipP;
+   gl_Position.xy += offsetNdc * clipP.w;
+
+   vScreenPos = screenP + offsetPx;
+   vScreenA = screenP;
+   vScreenB = (l1 > 1e-6) ? screenNext : screenPrev;
+   vhalfW = halfW;
+   vertColor = color;
+   vertTindex = tunit;
+}
+)";
+
+static const char *line_fragment_src = R"(
+#version 400
+in vec4 vertColor;
+in vec2 vScreenPos;
+in vec2 vScreenA;
+in vec2 vScreenB;
+in float vhalfW;
+flat in int vertTindex;
+out vec4 fragColor;
+
+void main() {
+   vec2 dir = vScreenB - vScreenA;
+   float len = length(dir);
+   dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
+   vec2 normal = vec2(-dir.y, dir.x);
+   float d = abs(dot(vScreenPos - vScreenA, normal));
+   float aa = 1.0 - smoothstep(vhalfW - 0.5, vhalfW + 0.5, d);
+   if (aa <= 0.0) discard;
+   fragColor = vec4(vertColor.rgb, vertColor.a * aa);
+}
+)";
+
 // Standard C/C++ macro definitions of pi, so the test does not depend on the
 // PI/TWO_PI/HALF_PI constants from processing_math.h.
 #ifndef M_PI
@@ -187,6 +279,10 @@ int main() {
       gl::shader_t shader(vertex_src, fragment_src);
       fmt::print(stderr, "Shader created, entering loop\n");
 
+      // Screen-space line batch. Rebuilt every frame so the lines rotate.
+      gl::line_batch_t lines;
+      gl::shader_t line_shader(line_vertex_src, line_fragment_src);
+
       // The second triangle is rebuilt every frame with rotated vertices, so
       // it is a transient batch: it is created fresh each frame, uploaded
       // once, and destroyed at the end of the frame. Being transient lets
@@ -255,7 +351,34 @@ int main() {
 
          frame.render(fb);
 
+         // Draw a few screen-space lines: a rotating cross plus a thick and a
+         // thin diagonal, to exercise constant pixel width and AA.
+         lines.clear();
+         {
+            glm::mat4 line_transform = glm::mat4(1.0f);
+            float c = std::cos(angle), s = std::sin(angle);
+            glm::vec3 ax = { c, s, 0.0f };
+            glm::vec3 ay = { -s, c, 0.0f };
+            lines.add_segment(ax * 0.8f, -ax * 0.8f, {1, 1, 0, 1}, 6.0f, 0);
+            lines.add_segment(ay * 0.8f, -ay * 0.8f, {0, 1, 1, 1}, 2.0f, 0);
+            lines.add_segment({-0.9f, -0.9f, 0.0f}, {0.9f, 0.9f, 0.0f},
+                              {1, 0, 1, 1}, 12.0f, 0);
+            // A thick zig-zag polyline to exercise miter joins.
+            std::vector<glm::vec3> zig = {
+               {-0.9f,  0.6f, 0.0f},
+               {-0.5f,  0.9f, 0.0f},
+               {-0.1f,  0.6f, 0.0f},
+               { 0.3f,  0.9f, 0.0f},
+               { 0.7f,  0.6f, 0.0f},
+            };
+            lines.add_polyline(zig, {0.2f, 1.0f, 0.2f, 1}, 10.0f, 0);
+            std::vector<glm::mat4> line_transforms = { line_transform };
+            lines.render(fb, scene, line_shader, line_transforms, 640, 480);
+         }
+
          // Present: blit the offscreen color buffer to the window, then swap.
+         // Wait for the line draw to finish before blitting.
+         renderThread.wait_until_nothing_in_flight();
          mainframe.invert(fb.getColorBufferID());
          renderThread.enqueue([&] { glfwSwapBuffers(window); });
 
