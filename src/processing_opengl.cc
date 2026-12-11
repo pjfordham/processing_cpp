@@ -142,9 +142,9 @@ namespace gl {
                Color.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,fill));
                TUnit.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,tunit));
                MIndex.bind_int( sizeof(vertex_t), (void*)offsetof(vertex_t,mindex));
-               Ambient.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,ambient) );
-               Specular.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t,specular) );
-               Emissive.bind_vec4( sizeof(vertex_t), (void*)offsetof(vertex_t, emissive) );
+               Ambient.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,ambient) );
+               Specular.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t,specular) );
+               Emissive.bind_vec3( sizeof(vertex_t), (void*)offsetof(vertex_t, emissive) );
                Shininess.bind_float(sizeof(vertex_t), (void *)offsetof(vertex_t, shininess));
                attributes_bound = true;
                glBindVertexArray(0);

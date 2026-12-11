@@ -64,9 +64,9 @@ static const char *defaultVertexShader = R"glsl(
       in vec3 normal;
       in vec2 texCoord;
 
-      in vec4 ambient;
-      in vec4 specular;
-      in vec4 emissive;
+      in vec3 ambient;
+      in vec3 specular;
+      in vec3 emissive;
       in float shininess;
 
       in int tunit;
@@ -178,15 +178,15 @@ static const char *defaultVertexShader = R"glsl(
 
          // Calculating final color as result of all lights (plus emissive term).
          // Transparency is determined exclusively by the diffuse component.
-         vertColor = vec4(totalAmbient, 0) * ambient +
+         vertColor = vec4(totalAmbient, 0) * vec4(ambient, 0) +
                      vec4(totalFrontDiffuse, 1) * color +
-                     vec4(totalFrontSpecular, 0) * specular +
-                     vec4(emissive.rgb, 0);
+                     vec4(totalFrontSpecular, 0) * vec4(specular, 0) +
+                     vec4(emissive, 0);
 
-         backVertColor = vec4(totalAmbient, 0) * ambient +
+         backVertColor = vec4(totalAmbient, 0) * vec4(ambient, 0) +
                          vec4(totalBackDiffuse, 1) * color +
-                         vec4(totalBackSpecular, 0) * specular +
-                         vec4(emissive.rgb, 0);
+                         vec4(totalBackSpecular, 0) * vec4(specular, 0) +
+                         vec4(emissive, 0);
 }
 )glsl";
 

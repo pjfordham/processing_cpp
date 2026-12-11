@@ -936,7 +936,7 @@ public:
       if (sub_batch_stroke) {
          for (int i = 0; i < sub_batch_stroke->getVertexCount(); ++i) {
             sub_batch_stroke->vertices(i).fill = {0,0,0,0};
-            sub_batch_stroke->vertices(i).emissive = {0,0,0,0};
+            sub_batch_stroke->vertices(i).emissive = {0,0,0};
          }
          sub_batch_stroke->reload();
       }
@@ -954,7 +954,7 @@ public:
          gl::color_t gl_color = flatten_color_mode(c);
          for (int i = 0; i < sub_batch_stroke->getVertexCount(); ++i) {
             sub_batch_stroke->vertices(i).fill = gl_color;
-            sub_batch_stroke->vertices(i).emissive = gl_color;
+            sub_batch_stroke->vertices(i).emissive = glm::vec3(gl_color);
          }
          sub_batch_stroke->reload();
       }
@@ -993,7 +993,7 @@ public:
       if (sub_batch_fill) {
          for (int i = 0; i < sub_batch_fill->getVertexCount(); ++i) {
             sub_batch_fill->vertices(i).fill = {0,0,0,0};
-            sub_batch_fill->vertices(i).ambient = {0,0,0,0};
+            sub_batch_fill->vertices(i).ambient = {0,0,0};
          }
          sub_batch_fill->reload();
       }
@@ -1013,7 +1013,7 @@ public:
          for (int i = 0; i < sub_batch_fill->getVertexCount(); ++i) {
             sub_batch_fill->vertices(i).fill = gl_color;
             // TODO: need to check style to make sure we should do this
-            sub_batch_fill->vertices(i).ambient = gl_color;
+            sub_batch_fill->vertices(i).ambient = glm::vec3(gl_color);
          }
          sub_batch_fill->reload();
       }
@@ -1033,7 +1033,7 @@ public:
          for (int i = 0; i < sub_batch_fill->getVertexCount(); ++i) {
             sub_batch_fill->vertices(i).fill = gl_color;
             // TODO: need to check style to make sure we should do this
-            sub_batch_fill->vertices(i).ambient = gl_color;
+            sub_batch_fill->vertices(i).ambient = glm::vec3(gl_color);
          }
          sub_batch_fill->reload();
       }
@@ -1257,9 +1257,9 @@ public:
                      local_normal.value_or(PVector{0.0F,0.0F,0.0F}),
                      {d,e},
                      local_style.texture_enabled ? gl_tint_color : gl_fill_color,
-                     gl_ambient_color,
-                     gl_specular_color,
-                     gl_emissive_color,
+                     glm::vec3(gl_ambient_color),
+                     glm::vec3(gl_specular_color),
+                     glm::vec3(gl_emissive_color),
                      local_style.shininess );
                }
                if (local_style.stroke_enabled) {

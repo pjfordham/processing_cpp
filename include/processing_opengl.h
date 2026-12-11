@@ -57,9 +57,9 @@ namespace gl {
       color_t fill;
       int tunit;
       int mindex;
-      glm::vec4 ambient;
-      glm::vec4 specular;
-      glm::vec4 emissive;
+      glm::vec3 ambient;
+      glm::vec3 specular;
+      glm::vec3 emissive;
       float shininess;
    };
 
@@ -266,8 +266,8 @@ namespace gl {
 
          void update_vertex( int i,
                              const glm::vec3 &position, const glm::vec3 &normal, const glm::vec2& coord,
-                             const color_t &fill, const glm::vec4 &ambient, const glm::vec4 &specular,
-                             const glm::vec4 &emissive, float shininess ) {
+                             const color_t &fill, const glm::vec3 &ambient, const glm::vec3 &specular,
+                             const glm::vec3 &emissive, float shininess ) {
             vertices(i) = {
                position,
                normal,
@@ -277,8 +277,8 @@ namespace gl {
          }
 
          int add_vertex( const glm::vec3 &position, const glm::vec3 &normal, const glm::vec2& coord,
-                         const color_t &fill, const glm::vec4 &ambient, const glm::vec4 &specular,
-                         const glm::vec4 &emissive, float shininess ) {
+                         const color_t &fill, const glm::vec3 &ambient, const glm::vec3 &specular,
+                         const glm::vec3 &emissive, float shininess ) {
             (*_vertices).emplace_back( position,
                                        normal,
                                        coord, fill, txID, trID,
