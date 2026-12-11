@@ -43,7 +43,11 @@ namespace gl {
       void set(const std::array<int,2> &value) const;
       void set(const std::array<int,4> &value) const;
       void set(const std::vector<int> &value) const;
-      void set(const std::vector<glm::vec2> &value) const;
+
+      template <std::ranges::contiguous_range R>
+      requires std::same_as<std::ranges::range_value_t<R>, glm::vec2>
+      void set(const R &value) const;
+
       void set(const std::vector<glm::vec3> &value) const;
       void set(const std::vector<glm::vec4> &value) const;
 

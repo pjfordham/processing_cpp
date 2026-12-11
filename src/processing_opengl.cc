@@ -809,10 +809,10 @@ namespace gl {
          normals.fill( glm::transpose(glm::inverse(local_transforms[0])) );
          Nmatrix.set( normals );
 
-         std::vector<glm::vec2> textureOffsets;
+         std::array<glm::vec2,16> textureOffsets;
          if (tu != -1) {
              glActiveTexture(GL_TEXTURE0 + tu);
-             textureOffsets.assign(16, glm::vec2(1.0 / texture->get_width(), 1.0 / texture->get_height()));
+             textureOffsets.fill(glm::vec2(1.0 / texture->get_width(), 1.0 / texture->get_height()));
              texture->_bind();
          }
          TexOffset.set(textureOffsets);
@@ -883,7 +883,7 @@ namespace gl {
             }
             Nmatrix.set( normals );
 
-            std::vector<glm::vec2> textureOffsets(16);
+            std::array<glm::vec2,16> textureOffsets;
             int k = 0;
             for (const auto &img : local_textures) {
                if (img != texture_t::circle()) {
@@ -1063,7 +1063,9 @@ namespace gl {
          glUniform1iv(id,value.size(),value.data());
    }
 
-   void uniform_t::set(const std::vector<glm::vec2> &value) const {
+   template <std::ranges::contiguous_range R>
+   requires std::same_as<std::ranges::range_value_t<R>, glm::vec2>
+   void uniform_t::set(const R &value) const {
       if ( id != -1 )
          glUniform2fv(id, value.size(), glm::value_ptr(value[0]) );
    }
