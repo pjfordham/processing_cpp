@@ -370,10 +370,6 @@ class PShape {
 
    void accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles);
 
-   // Return the topmost shape in this shape's group (or this shape if it has
-   // no parent). Used as a cache key for per-group accumulation.
-   const void *getGroupRoot() const;
-
    // Accumulate transforms/textures starting from this shape's group root,
    // applying `parent_transform` at the root. Equivalent to walking up to the
    // root and calling accumulateTransformsAndTextures() there.

@@ -65,7 +65,7 @@ private:
 
    std::vector<command_t> cmds;
    std::string id;
-   PShape parent;
+   std::weak_ptr<PShapeImpl> parent;
    std::vector<PShape> children;
 
    int type = OPEN;
@@ -265,10 +265,11 @@ public:
    // changes in a way that requires a full recompile.
    void invalidateGroup() {
       DEBUG_METHOD();
-      if (parent.impl.get() == this)
-         abort();
-      if (parent.impl) {
-         parent.impl->invalidateGroup();
+      auto p = parent.lock();
+      if (p) {
+         if (p.get() == this)
+            abort();
+         p->invalidateGroup();
       } else {
          invalidateTree();
       }
@@ -300,12 +301,7 @@ public:
 
    void setParent(PShape p) {
       DEBUG_METHOD();
-      parent = p;
-   }
-
-   PShape getParent() const {
-      DEBUG_METHOD();
-      return parent;
+      parent = p.impl;
    }
 
    PShape getChild( int i ) {
@@ -401,8 +397,8 @@ public:
    // reaching into the private `parent` member.
    PShapeImpl *groupRoot() {
       PShapeImpl *root = this;
-      while (root->parent.impl && root->parent.impl.get() != root) {
-         root = root->parent.impl.get();
+      while (root->parent.lock() && root->parent.lock().get() != root) {
+         root = root->parent.lock().get();
       }
       return root;
    }
@@ -1087,10 +1083,11 @@ public:
 
     gl::batch_t_ptr getCompiledParentBatch(const flat_style_t &global_style) {
       DEBUG_METHOD();
-      if (parent.impl.get() == this)
-         abort();
-      if (parent.impl) {
-         return parent.impl->getCompiledParentBatch(global_style);
+      auto p = parent.lock();
+      if (p) {
+          if (p.get() == this)
+              abort();
+          return p->getCompiledParentBatch(global_style);
       } else {
          return getCompiledBatch(global_style);
       }
@@ -1156,7 +1153,7 @@ public:
 
       // Invalidate the whole group once at the top of the tree, not once per
       // leaf. Doing it per-leaf is O(n^2) for a group of n shapes.
-      if (!parent.impl) {
+      if (!parent.lock()) {
          invalidateTree();
       }
 
@@ -2975,9 +2972,6 @@ void PShape::accumulateTransformsAndTextures(const PMatrix &parent_transform, st
    return impl->accumulateTransformsAndTextures(parent_transform, transforms, textures, uses_textures, uses_circles);
 }
 
-const void *PShape::getGroupRoot() const {
-   return impl->groupRoot();
-}
 
 void PShape::accumulateGroupTransformsAndTextures(const PMatrix &parent_transform,
                                                   std::vector<glm::mat4> &transforms,
