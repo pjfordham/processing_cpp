@@ -1869,7 +1869,9 @@ int PGraphics::drawCalls(){
 }
 
 int PGraphics::resetDrawCalls(){
-   return impl->resetDrawCalls();
+   // TODO: This fixes a crash in DirectoryList --benchmark -900
+   // It would be better to handle this cleanly in PSurface
+   return (impl) ? impl->resetDrawCalls() : 0;
 }
 
 void PGraphics::shader(PShader pshader, int kind){
