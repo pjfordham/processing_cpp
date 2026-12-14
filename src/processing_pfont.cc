@@ -40,12 +40,12 @@ public:
       return m_advance.at(x);
    }
 
-   PVector getKerning(char prev, char next) const {
+   PVector getKerning(char prev, char next, FT_UInt mode) const {
       FT_Vector kerning;
       FT_Get_Kerning( face,
                       FT_Get_Char_Index(face,prev),
                       FT_Get_Char_Index(face,next),
-                      FT_KERNING_DEFAULT, &kerning);
+                      mode, &kerning);
       return { (float)kerning.x, (float)kerning.y };
    }
 
@@ -223,15 +223,22 @@ PShape PFontImpl::render_as_pshape(std::string_view text) {
    group.scale( scale_factor );
    float x = 0;
    float y = 0;
+   char prev = 0;
    for ( auto c : text ) {
       if (c == '\n') {
          x = 0;
          y += face->size->metrics.height/64.0F / ( scale_factor );
+         prev = 0;
       } else {
+         if (prev) {
+            // Advances here are unscaled font units, so use unscaled kerning.
+            x += getKerning(prev, c, FT_KERNING_UNSCALED).x;
+         }
          auto shape = glyph(c).copy();
          shape.translate( x, y, 0 );
          group.addChild( shape );
          x += advance(c);
+         prev = c;
       }
    }
    group.endShape();
@@ -258,18 +265,28 @@ PImage PFontImpl::render_as_pimage(std::string_view text_) {
       return existing->second;
    }
 
-   // Get the width and height of the bitmap
+   // Get the width and height of the bitmap. This pass must apply the same
+   // kerning as the drawing pass below, otherwise the computed width is too
+   // small and kerned pairs (e.g. "AV", "LT") get clipped. We also track the
+   // minimum x, which can be negative when kerning pulls a glyph left, so the
+   // image can be shifted to keep the leftmost ink visible.
    int width = 0;
    int height = 0;
+   int minX = 0;
    {
       int x = 0; // Current X position
       int y = 0; // Current Y position
+      char prev = 0;
 
       for (size_t i = 0; text[i] != '\0'; i++) {
          if (text[i] == '\n') {
             x = 0;
             y += face->size->metrics.height;
+            prev = 0;
          } else {
+            if (prev) {
+               x += static_cast<int>(getKerning(prev, text[i], FT_KERNING_DEFAULT).x);
+            }
             FT_Load_Char(face, text[i], FT_LOAD_RENDER);
             auto baseline_offset = (face->size->metrics.ascender);
 
@@ -280,11 +297,17 @@ PImage PFontImpl::render_as_pimage(std::string_view text_) {
             height = std::max( destY, height );
             int destX = oX + face->glyph->bitmap.width;
             width = std::max( destX, width );
+            minX = std::min( oX, minX );
 
             x += face->glyph->advance.x;
+            prev = text[i];
          }
       }
    }
+
+   // Shift everything right by -minX so negative-x ink isn't clipped.
+   int x_offset = -minX;
+   width += x_offset;
 
    PImage image = createImage(width, height, CLAMP);
 
@@ -293,17 +316,24 @@ PImage PFontImpl::render_as_pimage(std::string_view text_) {
 
    int x = 0; // Current X position
    int y = 0; // Current Y position
+   char prev = 0;
 
    for (size_t i = 0; text[i] != '\0'; i++) {
       if (text[i] == '\n') {
          x = 0;
          y += face->size->metrics.height;
+         prev = 0;
       } else {
+         if (prev) {
+            // Advances here are 26.6 fixed-point, so use default (scaled)
+            // kerning with no extra scaling.
+            x += static_cast<int>(getKerning(prev, text[i], FT_KERNING_DEFAULT).x);
+         }
          FT_Load_Char(face, text[i], FT_LOAD_RENDER);
 
          auto baseline_offset = (face->size->metrics.ascender);
 
-         int oX = (x/64) + face->glyph->bitmap_left;
+         int oX = (x/64) + face->glyph->bitmap_left + x_offset;
          int oY = (baseline_offset/64) + (y/64) - face->glyph->bitmap_top;
 
          // Render the text into the PImage
@@ -313,14 +343,21 @@ PImage PFontImpl::render_as_pimage(std::string_view text_) {
                int destX = oX + col;
                int srcIndex = col + row * face->glyph->bitmap.pitch;
                int destIndex = destX + destY * width;
-               if (destX < width && destY < height) {
-                  image.pixels[destIndex] = color( 255,255,255, face->glyph->bitmap.buffer[srcIndex]);
+               unsigned char alpha = face->glyph->bitmap.buffer[srcIndex];
+               // Skip fully transparent pixels so a glyph's bounding box
+               // doesn't erase ink from an overlapping (kerned) neighbour.
+               // Guard both bounds: destX/destY can be negative when kerning
+               // pulls a glyph left of the image origin.
+               if (alpha != 0 && destX >= 0 && destY >= 0 &&
+                   destX < width && destY < height) {
+                  image.pixels[destIndex] = color( 255,255,255, alpha);
                }
             }
          }
 
          // Advance to the next position
          x += face->glyph->advance.x;
+         prev = text[i];
       }
    }
    words[text] = image;
