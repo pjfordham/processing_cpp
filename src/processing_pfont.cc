@@ -79,7 +79,15 @@ static std::map<std::string, std::string> fontFileMap;
 static void bezierVertexQuadratic(PVector control, PVector anchor2, std::vector<PVector> &out) {
    float anchor1_x = out.back().x;
    float anchor1_y = out.back().y;
-   for (float t = 0.01; t <= 1; t += 0.01) {
+   // Choose the number of segments based on the length of the control
+   // polygon so short segments don't get over-tessellated while long
+   // ones stay smooth. Clamp to a reasonable range.
+   float approx_len = glm::length(control - PVector(anchor1_x, anchor1_y))
+                    + glm::length(anchor2 - control);
+   int segments = static_cast<int>(approx_len / 2.0F);
+   segments = std::clamp(segments, 4, 32);
+   for (int i = 1; i <= segments; ++i) {
+      float t = static_cast<float>(i) / segments;
       // Compute the Bezier curve points
       float x = bezierPointQuadratic( anchor1_x, control.x, anchor2.x, t );
       float y = bezierPointQuadratic( anchor1_y, control.y, anchor2.y, t );
