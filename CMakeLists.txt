@@ -251,6 +251,10 @@ target_precompile_headers(ProcessingPCHGen PRIVATE
   "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/processing.h>")
 
 set(PROCESSING_PCH "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx.pch")
+# GCC names the generated precompiled header "<header>.gch" and consumes it via
+# a plain -include of the original header (the .gch is picked up implicitly).
+set(PROCESSING_PCH_GCC "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx.gch")
+set(PROCESSING_PCH_HEADER "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx")
 
 
 # Define the array of filenames
@@ -297,9 +301,13 @@ function(ADD_EXAMPLE file_path)
 
   target_link_libraries(${base_name} PRIVATE Processing)
   add_dependencies(${base_name} ProcessingPCHGen)
+  # All examples reuse the single shared PCH built by ProcessingPCHGen rather
+  # than each generating their own. GCC consumes the .gch implicitly via
+  # -include of the generated header; Clang/MSVC use -include-pch / /Yu.
   target_compile_options(${base_name} PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:SHELL:-include ${PROCESSING_PCH_HEADER}>
     $<$<CXX_COMPILER_ID:MSVC>:/Yu"processing.h" /FI"processing.h">
-    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:SHELL:-include-pch ${PROCESSING_PCH}>)
+    $<$<CXX_COMPILER_ID:Clang,AppleClang>:SHELL:-include-pch ${PROCESSING_PCH}>)
 
   add_custom_command(TARGET ${base_name} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/data)
