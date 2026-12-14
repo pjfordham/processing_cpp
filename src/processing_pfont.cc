@@ -4,6 +4,7 @@
 #include "processing_math.h"
 #include "processing_pimage.h"
 
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -82,8 +83,13 @@ static void bezierVertexQuadratic(PVector control, PVector anchor2, std::vector<
    // Choose the number of segments based on the length of the control
    // polygon so short segments don't get over-tessellated while long
    // ones stay smooth. Clamp to a reasonable range.
-   float approx_len = glm::length(control - PVector(anchor1_x, anchor1_y))
-                    + glm::length(anchor2 - control);
+   auto dist = [](const PVector &a, const PVector &b) {
+      float dx = a.x - b.x;
+      float dy = a.y - b.y;
+      return std::sqrt(dx * dx + dy * dy);
+   };
+   float approx_len = dist(control, PVector(anchor1_x, anchor1_y))
+                    + dist(anchor2, control);
    int segments = static_cast<int>(approx_len / 2.0F);
    segments = std::clamp(segments, 4, 32);
    for (int i = 1; i <= segments; ++i) {
