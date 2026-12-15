@@ -4,6 +4,7 @@
 #include <vector>
 #include <map>
 #include <string>
+#include <array>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
