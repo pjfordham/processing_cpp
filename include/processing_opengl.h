@@ -127,6 +127,15 @@ namespace gl {
    void set_current_context_id(const void *id);
    const void *current_context_id();
 
+   // Directory-safe identifier for the current GPU pipeline, derived from
+   // GL_RENDERER / GL_VENDOR / GL_VERSION. Used to select a per-pipeline set
+   // of reference images. Must be called on the render thread (it issues GL
+   // queries); the result is cached after the first call. An override can be
+   // supplied via the PROCESSING_GPU_SIGNATURE environment variable or
+   // set_gpu_signature_override() (e.g. from a --gpuSignature CLI flag).
+   std::string gpu_signature();
+   void set_gpu_signature_override(const std::string &sig);
+
    typedef std::shared_ptr<batch_t> batch_t_ptr;
 
    struct range_t {

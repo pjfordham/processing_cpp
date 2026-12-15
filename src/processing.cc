@@ -65,6 +65,10 @@ int main(int argc, char* argv[]) {
       if (arg == "--refDir" && i + 1 < argc) {
          refDir = argv[i + 1]; // Convert to integer
       }
+
+      if (arg == "--gpuSignature" && i + 1 < argc) {
+         gl::set_gpu_signature_override(argv[i + 1]);
+      }
    }
 
    PFont::init();
@@ -83,6 +87,13 @@ int main(int argc, char* argv[]) {
 
    gl::texture_t::blank();
    gl::texture_t::circle();
+
+   // Report the detected GPU pipeline signature so users know which
+   // reference directory (refs/<signature>/) to populate when a new pipeline
+   // needs its own baselines.
+   if (test_mode) {
+      fmt::print("GPU signature: {}\n", gl::gpu_signature());
+   }
 
    textFont( createFont("DejaVuSans.ttf",12));
 

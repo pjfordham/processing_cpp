@@ -3,6 +3,9 @@
 #include <concepts>
 #include <algorithm>
 #include <cstddef>
+#include <cctype>
+#include <cstdlib>
+#include <string>
 
 #include "glad/glad.h"
 #include <GLFW/glfw3.h>
@@ -90,6 +93,84 @@ namespace gl {
 
    const void *current_context_id() {
       return current_context;
+   }
+
+   // Override for gpu_signature(), set via env var or CLI flag. Empty means
+   // "detect from GL".
+   static std::string gpu_signature_override;
+
+   void set_gpu_signature_override(const std::string &sig) {
+      gpu_signature_override = sig;
+   }
+
+   // Turn an arbitrary GL string into something safe to use as a directory
+   // name: keep alphanumerics, collapse everything else to '_', trim leading
+   // and trailing '_', and cap the length so paths stay reasonable.
+   static std::string sanitize_signature(const std::string &s) {
+      std::string out;
+      out.reserve(s.size());
+      bool last_underscore = false;
+      for (unsigned char c : s) {
+         if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(c));
+            last_underscore = false;
+         } else if (!last_underscore && !out.empty()) {
+            out.push_back('_');
+            last_underscore = true;
+         }
+      }
+      while (!out.empty() && out.back() == '_') {
+         out.pop_back();
+      }
+      constexpr std::size_t max_len = 64;
+      if (out.size() > max_len) {
+         out.resize(max_len);
+         while (!out.empty() && out.back() == '_') {
+            out.pop_back();
+         }
+      }
+      return out;
+   }
+
+   std::string gpu_signature() {
+      // Explicit override wins (env var or CLI flag).
+      if (!gpu_signature_override.empty()) {
+         return gpu_signature_override;
+      }
+      if (const char *env = std::getenv("PROCESSING_GPU_SIGNATURE")) {
+         if (*env) {
+            gpu_signature_override = env;
+            return gpu_signature_override;
+         }
+      }
+
+      // Cache the detected signature. GL queries must run on the render
+      // thread, so if we're not on it, dispatch and wait.
+      static std::string cached;
+      static bool have_cached = false;
+      if (have_cached) {
+         return cached;
+      }
+
+      auto detect = []() -> std::string {
+         const char *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+         const char *vendor   = reinterpret_cast<const char *>(glGetString(GL_VENDOR));
+         const char *version  = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+         std::string raw;
+         if (renderer) raw += renderer;
+         if (vendor)   { if (!raw.empty()) raw += ' '; raw += vendor; }
+         if (version)  { if (!raw.empty()) raw += ' '; raw += version; }
+         if (raw.empty()) raw = "unknown";
+         return sanitize_signature(raw);
+      };
+
+      if (on_render_thread()) {
+         cached = detect();
+      } else {
+         cached = renderThread.enqueue(detect).get();
+      }
+      have_cached = true;
+      return cached;
    }
 
    class VAO_t {

@@ -233,21 +233,53 @@ public:
    }
 
 
+   // Resolve the reference image for `fileName` under `refDir`, preferring a
+   // per-GPU-pipeline directory. Lookup order:
+   //   1. <refDir>/<gpu_signature>/<fileName>
+   //   2. <refDir>/llvmpipe/<fileName>   (software baseline)
+   //   3. <refDir>/<fileName>            (legacy flat layout)
+   // Returns the first path that exists, or the legacy flat path if none do
+   // (so the caller reports "no reference" against a sensible location).
+   static std::filesystem::path resolve_reference( const std::filesystem::path &refDir,
+                                                   const std::string &fileName ) {
+      const std::string sig = gl::gpu_signature();
+      if (!sig.empty()) {
+         auto p = refDir / sig / fileName;
+         if (std::filesystem::exists(p)) {
+            return p;
+         }
+      }
+      {
+         auto p = refDir / "llvmpipe" / fileName;
+         if (std::filesystem::exists(p)) {
+            return p;
+         }
+      }
+      return refDir / fileName;
+   }
+
    bool testFrame( const std::filesystem::path &result, const std::filesystem::path &reference,
                    const std::filesystem::path &diff ) {
-      if (std::filesystem::exists(reference)) {
+      // `reference` is the legacy flat path (refDir / fileName). Re-resolve it
+      // against the per-pipeline directories so the same test binary works on
+      // any GPU pipeline without changing the CLI.
+      std::filesystem::path resolved = reference;
+      if (!reference.parent_path().empty()) {
+         resolved = resolve_reference(reference.parent_path(), reference.filename().string());
+      }
+      if (std::filesystem::exists(resolved)) {
          PImage diffImage = createImage(width, height, 0);;
-         PImage refImage = _loadImage(reference);
+         PImage refImage = _loadImage(resolved);
          if ( !matches( refImage, 0.1, diffImage ) ) {
-            fmt::print("{} doesn't match reference {}\n", result.string(), reference.string());
+            fmt::print("{} doesn't match reference {}\n", result.string(), resolved.string());
             saveFrame( result.string() );
             diffImage.save_as( diff.string() );
             return false;
          } else {
-            fmt::print("{} matches reference {}\n", result.string(), reference.string());
+            fmt::print("{} matches reference {}\n", result.string(), resolved.string());
          }
       } else {
-         fmt::print("{} has no reference {}\n", result.string(), reference.string());
+         fmt::print("{} has no reference {}\n", result.string(), resolved.string());
          saveFrame( result.string() );
       }
       return true;
