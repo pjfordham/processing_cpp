@@ -45,7 +45,7 @@ jobs:
             c_compiler: cl
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
 
     - name: Set reusable strings
       # Turn repeated input strings (such as the build output directory) into step outputs. These step outputs can be used throughout the workflow file.
@@ -87,19 +87,25 @@ jobs:
       # Build your program with the given configuration. Note that --config is needed because the default Windows generator is a multi-config generator (Visual Studio generator).
       run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }}
 
+    - name: Install Mesa OpenGL (Windows)
+      if: runner.os == 'Windows'
+      uses: f3d-app/install-mesa-windows-action@v1
+      with:
+        path: ${{ github.workspace }}/build/
+
     - name: Test (Linux)
       if: runner.os == 'Linux'
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      run: xvfb-run -s "-screen 0 1280x1024x24" ctest --build-config ${{ matrix.build_type }}
+      run: xvfb-run -s "-screen 0 1280x1024x24" ctest --build-config ${{ matrix.build_type }} --output-on-failure
 
-    - name: Test (Non-Linux)
-      if: runner.os != 'Linux'
+    - name: Test (Windows)
+      if: runner.os == 'Windows'
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      run: ctest --build-config ${{ matrix.build_type }}
+      run: ctest --build-config ${{ matrix.build_type }} --output-on-failure
 
     - name: Upload test PNGs
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v5
       with:
         name: failed-pngs-${{ matrix.os }}-${{ matrix.c_compiler }}-${{ matrix.build_type }}
         path: ${{ steps.strings.outputs.build-output-dir }}/*.png
@@ -107,7 +113,7 @@ jobs:
 
     - name: Upload CTest logs
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v5
       with:
         name: ctest-logs-${{ matrix.os }}-${{ matrix.c_compiler }}-${{ matrix.build_type }}
         path: ${{ steps.strings.outputs.build-output-dir }}/Testing
