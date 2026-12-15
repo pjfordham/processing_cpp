@@ -250,11 +250,6 @@ target_link_libraries(ProcessingPCHGen PRIVATE Processing)
 target_precompile_headers(ProcessingPCHGen PRIVATE
   "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/processing.h>")
 
-set(PROCESSING_PCH "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx.pch")
-# GCC names the generated precompiled header "<header>.gch" and consumes it via
-# a plain -include of the original header (the .gch is picked up implicitly).
-set(PROCESSING_PCH_GCC "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx.gch")
-set(PROCESSING_PCH_HEADER "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ProcessingPCHGen.dir/cmake_pch.hxx")
 
 
 # Define the array of filenames
@@ -296,18 +291,16 @@ function(ADD_EXAMPLE file_path)
     add_executable(${base_name} ${file_path})
   else()
     add_executable(${base_name} sketch.cc)
-    target_compile_options(${base_name} PRIVATE -DFILE_TO_INCLUDE=\"${file_path}\")
+    target_compile_definitions(${base_name} PRIVATE FILE_TO_INCLUDE="${file_path}")
   endif()
 
   target_link_libraries(${base_name} PRIVATE Processing)
   add_dependencies(${base_name} ProcessingPCHGen)
   # All examples reuse the single shared PCH built by ProcessingPCHGen rather
-  # than each generating their own. GCC consumes the .gch implicitly via
-  # -include of the generated header; Clang/MSVC use -include-pch / /Yu.
-  target_compile_options(${base_name} PRIVATE
-    $<$<CXX_COMPILER_ID:GNU>:SHELL:-include ${PROCESSING_PCH_HEADER}>
-    $<$<CXX_COMPILER_ID:MSVC>:/Yu"processing.h" /FI"processing.h">
-    $<$<CXX_COMPILER_ID:Clang,AppleClang>:SHELL:-include-pch ${PROCESSING_PCH}>)
+  # than each generating their own. REUSE_FROM makes CMake emit the correct
+  # compiler-specific flags (/Yu + /Fp on MSVC, -include on GCC, -include-pch
+  # on Clang) and build the PCH before compiling the example's sources.
+  target_precompile_headers(${base_name} REUSE_FROM ProcessingPCHGen)
 
   add_custom_command(TARGET ${base_name} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/data)
