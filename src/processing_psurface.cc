@@ -329,6 +329,9 @@ void PSurface::setupFrame() {
       g.endDraw();
       g.commit_draw();
       PShape::optimize();
+      renderThread.enqueue( [this] {
+         swapBuffers();
+      } );
    }
 }
 
