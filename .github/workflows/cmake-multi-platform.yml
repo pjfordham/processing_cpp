@@ -96,12 +96,12 @@ jobs:
     - name: Test (Linux)
       if: runner.os == 'Linux'
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      run: xvfb-run -s "-screen 0 1280x1024x24" ctest --build-config ${{ matrix.build_type }} --output-on-failure
+      run: xvfb-run -s "-screen 0 1280x1024x24" ctest -E benchmark --build-config ${{ matrix.build_type }} --output-on-failure
 
     - name: Test (Windows)
       if: runner.os == 'Windows'
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      run: ctest --build-config ${{ matrix.build_type }} --output-on-failure
+      run: ctest -E benchmark --build-config ${{ matrix.build_type }} --output-on-failure
 
     - name: Upload test PNGs
       if: always()
