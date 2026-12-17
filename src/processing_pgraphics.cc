@@ -88,6 +88,7 @@ public:
 
    int flushes = 0;
    int draw_calls = 0;
+   int current_blend_mode = BLEND;
 
    glm::vec3 falloff = {1.0,0.0,0.0};
    glm::vec3 specular = {0.0,0.0,0.0};
@@ -460,7 +461,14 @@ public:
    }
 
    int blendMode(int b) {
+      // Only flush when the blend mode actually changes: flushing ends the
+      // current batch, so an unconditional flush here would defeat batching
+      // for callers (like text()) that set the mode on every call.
+      if (b == current_blend_mode) {
+         return current_blend_mode;
+      }
       flush();
+      current_blend_mode = b;
       return scene.blendMode(b);
    }
 
