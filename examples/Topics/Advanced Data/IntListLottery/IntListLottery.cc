@@ -45,7 +45,7 @@ void draw() {
   background(51);
 
   // The shuffle() method randomly shuffles the order of the values in the list
-  std::shuffle(lottery.begin(), lottery.end(), gen);
+  shuffle(lottery.begin(), lottery.end(), gen);
 
   // Call a method that will display the integers in the list at an x,y location
   showList(lottery, 16, 48);

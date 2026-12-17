@@ -621,5 +621,26 @@ T random(const std::initializer_list<T>& c) {
    return *random_it;
 }
 
+// Portable Fisher-Yates shuffle. std::shuffle's algorithm and its use of
+// std::uniform_int_distribution are implementation-defined, so the same seed
+// produces different permutations on different standard libraries. This uses
+// the portable mt19937 + uniform_float_01 path so results are identical across
+// platforms.
+template <typename RandomIt>
+void shuffle(RandomIt first, RandomIt last, std::mt19937 &rng) {
+   auto n = std::distance(first, last);
+   for (auto i = n - 1; i > 0; --i) {
+      // uniform_float_01 is in [0,1); scale to [0, i] inclusive.
+      auto j = static_cast<decltype(n)>(portable_random::uniform_float_01(rng) * (i + 1));
+      if (j > i) j = i;
+      std::iter_swap(first + i, first + j);
+   }
+}
+
+template <typename RandomIt>
+void shuffle(RandomIt first, RandomIt last) {
+   thread_local static std::mt19937 rng(1);
+   shuffle(first, last, rng);
+}
 
 #endif
