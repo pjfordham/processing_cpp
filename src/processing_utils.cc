@@ -209,6 +209,14 @@ std::vector<std::string> loadStrings(std::string_view fileName) {
       strings.emplace_back(i,++j);
       i = j;
    }
+   // Strip trailing '\r' so CRLF line endings (e.g. Windows checkouts) don't
+   // leave a carriage return attached to each line, which would otherwise
+   // leak into tokens and change results across platforms.
+   for (auto &s : strings) {
+      if (!s.empty() && s.back() == '\r') {
+         s.pop_back();
+      }
+   }
    return strings;
 }
 
