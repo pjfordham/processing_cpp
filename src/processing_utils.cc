@@ -209,11 +209,12 @@ std::vector<std::string> loadStrings(std::string_view fileName) {
       strings.emplace_back(i,++j);
       i = j;
    }
-   // Strip trailing '\r' so CRLF line endings (e.g. Windows checkouts) don't
-   // leave a carriage return attached to each line, which would otherwise
-   // leak into tokens and change results across platforms.
+   // Strip trailing line terminators ('\n' and '\r') so lines don't carry
+   // them into tokens. loadStrings() includes the '\n' in each line, and CRLF
+   // checkouts (e.g. Windows) also leave a '\r'; either would otherwise leak
+   // into tokens and change results across platforms.
    for (auto &s : strings) {
-      if (!s.empty() && s.back() == '\r') {
+      while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
          s.pop_back();
       }
    }
@@ -284,20 +285,32 @@ std::vector<std::string> splitTokens(std::string_view input, std::string_view de
    size_t startPos = 0;
    size_t foundPos;
 
+   auto add_token = [&](std::string_view token) {
+      // Trim leading/trailing whitespace and skip empty or whitespace-only
+      // tokens (produced by consecutive/leading/trailing delimiters).
+      size_t begin = 0;
+      size_t end = token.size();
+      while (begin < end && std::isspace(static_cast<unsigned char>(token[begin]))) {
+         ++begin;
+      }
+      while (end > begin && std::isspace(static_cast<unsigned char>(token[end - 1]))) {
+         --end;
+      }
+      if (begin < end) {
+         tokens.emplace_back(token.substr(begin, end - begin));
+      }
+   };
+
    while ((foundPos = input.find_first_of(delimiters, startPos)) != std::string::npos) {
       // Extract the token from startPos to foundPos
-      std::string_view token = input.substr(startPos, foundPos - startPos);
-
-      // Add the token to the vector
-      tokens.emplace_back(token);
+      add_token(input.substr(startPos, foundPos - startPos));
 
       // Update the start position to the character after the found delimiter
       startPos = foundPos + 1;
    }
 
    // Add the last token (or the whole string if no delimiter is found)
-   std::string_view token = input.substr(startPos);
-   tokens.emplace_back(token);
+   add_token(input.substr(startPos));
 
    return tokens;
 }
