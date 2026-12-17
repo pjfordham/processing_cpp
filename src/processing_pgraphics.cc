@@ -164,6 +164,10 @@ public:
    }
 
    void flush() {
+      // Apply any pending CPU pixel edits before finalising the current batch,
+      // so the pixel upload lands in localFrame first and the batch's geometry
+      // is rendered on top of it at endDraw().
+      blitPixels();
       if ( batch->size() > 0 ) {
          frame.add( batch, std::move(batch_transforms), std::move(batch_textures), scene, getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(), batch_uses_textures, batch_uses_circles );
          batch_transforms.clear();
@@ -784,7 +788,11 @@ public:
 
    void blitPixels() {
       if (pixels_to_update) {
-         flush();
+         // The caller is responsible for flushing the current batch first
+         // (flush() calls blitPixels() at its start). Rendering here applies
+         // any geometry accumulated in `frame` so far, then the pixel upload
+         // overwrites it, and any geometry added afterwards is rendered on
+         // top at endDraw().
          draw_calls += frame.render( localFrame );
          pixelsFrame.updatePixels( pixels );
          pixelsFrame.blit( localFrame );
@@ -843,7 +851,6 @@ public:
          sb.add_index(i0); sb.add_index(i2); sb.add_index(i3);
 
          pixels_current = false;
-         blitPixels();
          return;
       }
 
@@ -945,7 +952,6 @@ public:
                                            batch_uses_circles);
       }
       pixels_current = false;
-      blitPixels();
    }
 
    void ellipse(float x, float y, float width, float height) {
@@ -1259,7 +1265,6 @@ public:
    }
 
    void endDraw() {
-      blitPixels();
       flush();
       draw_calls += frame.render( localFrame );
    }
