@@ -54,30 +54,16 @@ void loadFile(std::string filename) {
   std::vector<std::string> tokens = splitTokens(allText, " ,.?!:;[]-\"'");
 
   for (std::string &s : tokens) {
-     // Is the word in the HashMap
-    if (words.count(s) != 0) {
-      // Get the word object and increase the count
-      // We access objects from a HashMap via its key, the String
-      Word &w = words[s];
-      // Which book am I loading?
-      if (filename.find("dracula") != std::string::npos) {
-        w.incrementDracula();
-      }
-      else if (filename.find("frankenstein") != std::string::npos) {
-        w.incrementFranken();
-      }
+    // Get the word object, emplacing it in place if this is the first time
+    // we've seen it, and increase the count. We access objects from a HashMap
+    // via its key, the String.
+    Word &w = words.try_emplace(s, s).first->second;
+    // Which book am I loading?
+    if (filename.find("dracula") != std::string::npos) {
+      w.incrementDracula();
     }
-    else {
-      // Otherwise make a new word
-      Word w(s);
-      // And add to the HashMap put() takes two arguments, "key" and "value"
-      // The key for us is the String and the value is the Word object
-      words[s] = w;
-      if (filename.find("dracula") != std::string::npos) {
-        w.incrementDracula();
-      } else if (filename.find("frankenstein") != std::string::npos) {
-        w.incrementFranken();
-      }
+    else if (filename.find("frankenstein") != std::string::npos) {
+      w.incrementFranken();
     }
   }
 }
