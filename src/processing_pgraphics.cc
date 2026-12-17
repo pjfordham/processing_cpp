@@ -124,6 +124,7 @@ public:
       _shape( mkShape() ) {
 
       batch = std::make_shared<gl::batch_t>();
+      batch->set_transient(true);
       DEBUG_METHOD();
 
       this->width = width;
@@ -175,6 +176,7 @@ public:
          batch_uses_textures = false;
          batch_uses_circles = false;
          batch = std::make_shared<gl::batch_t>();
+         batch->set_transient(true);
       }
    }
 
