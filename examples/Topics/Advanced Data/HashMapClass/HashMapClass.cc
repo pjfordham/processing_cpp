@@ -20,7 +20,7 @@
 
 #include "Word.h"
 
-std::unordered_map<std::string, Word> words;  // HashMap object
+std::map<std::string, Word> words;  // HashMap object
 
 void loadFile(std::string filename);
 
