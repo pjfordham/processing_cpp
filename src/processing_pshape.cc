@@ -743,6 +743,7 @@ public:
       }
       immediateMode = true;
 
+#ifndef NDEBUG
       if (reserve_c != 0 && reserve_c != 20 && cmds.size() != reserve_c) {
          fmt::print(stderr, "cmds reservation was {} but actual size was {}\n", reserve_c, cmds.size());
          //    abort();
@@ -751,6 +752,7 @@ public:
          fmt::print(stderr,"vertices reservation was {} but actual size was {}\n", reserved_vertices, ci);
          //    abort();
       }
+#endif
 
       if (kind == POLYGON || kind == LINES)
          type = type_;
@@ -2430,8 +2432,9 @@ void PShape::close() {
 
 // This function causes weirdness with constructors.
 // make this a helper rather than a constructor.
-PShape::PShape(std::shared_ptr<PShapeImpl> impl_, bool flag) : impl(impl_) {
-   shapeHandles().push_back(impl_);
+PShape::PShape(std::shared_ptr<PShapeImpl> impl_, bool managed) : impl(impl_) {
+  if (managed)
+    shapeHandles().push_back(impl_);
 }
 
 PShape::PShape(const PShape&) = default;
@@ -2529,6 +2532,10 @@ void PShape::beginShape(int kind_){
 }
 
 PShape mkShape() {
+   return {std::make_shared<PShapeImpl>(), true};
+}
+
+PShape mkShapeUnmanaged() {
    return {std::make_shared<PShapeImpl>(), false};
 }
 
@@ -2965,7 +2972,7 @@ void PShape::attribPosition(std::string_view name, float x, float y, float z, fl
 }
 
 PShape PShape::copy() const {
-   return { std::make_shared<PShapeImpl>(*impl), false };
+   return { std::make_shared<PShapeImpl>(*impl), true };
 }
 
 void PShape::accumulateTransformsAndTextures(const PMatrix &parent_transform, std::vector<glm::mat4> &transforms, std::vector<gl::texture_t_ptr> &textures, bool &uses_textures, bool &uses_circles) {

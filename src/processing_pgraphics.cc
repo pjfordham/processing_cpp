@@ -811,9 +811,46 @@ public:
    }
 
    void rect(float x, float y, float _width, float _height) {
-      PShape rect = createRect(x,y,_width,_height);
+      flat_style_t style = _shape.getStyle().resolve_style(default_style);
+
+      // Fast path: filled, unstroked, untextured, no normals. Emit the quad
+      // directly into a shared sub-batch, skipping the PShapeImpl allocation,
+      // the cmds vector and the _flatten walk. The sub-batch's transform and
+      // texture are stored in the VAO's slot lists (shared path), so we do
+      // NOT push to batch_transforms/batch_textures here — those are only
+      // consumed by legacy (non-shared) VAOs.
+      if (!style.stroke_enabled && !style.texture_enabled && !style.draw_normals) {
+         if (!style.fill_enabled) {
+            return;
+         }
+         applyRectMode(x, y, _width, _height);
+
+         gl::color_t fill = flatten_color_mode(style.fill_color);
+         gl::color_t ambient = style.ambient_enabled
+            ? flatten_color_mode(style.ambient_color) : fill;
+         gl::color_t spec = flatten_color_mode(style.specular);
+         gl::color_t emis = flatten_color_mode(style.emissive);
+         glm::vec3 normal{0.0F, 0.0F, 1.0F};
+
+         gl::batch_t::sub_batch_t sb(batch, 4, false,
+                                     _shape.getShapeMatrix().glm_data(),
+                                     gl::texture_t::blank());
+         auto i0 = sb.add_vertex({x, y, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+         auto i1 = sb.add_vertex({x+_width, y, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+         auto i2 = sb.add_vertex({x+_width, y+_height, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+         auto i3 = sb.add_vertex({x, y+_height, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+         sb.add_index(i0); sb.add_index(i1); sb.add_index(i2);
+         sb.add_index(i0); sb.add_index(i2); sb.add_index(i3);
+
+         pixels_current = false;
+         blitPixels();
+         return;
+      }
+
+      // Slow path: stroke, texture or normals — fall back to the PShape path.
+      PShape rect = mkShapeUnmanaged();
+      buildRectGeometry(rect, x, y, _width, _height);
       shape( rect );
-//      rect_opt = std::move( rect );
    }
 
    void ellipseMode(int mode) {
@@ -984,8 +1021,10 @@ public:
       return bezier;
    }
 
-//   PShape rect_opt;
-   PShape createRect(float x, float y, float width, float height) {
+   // Apply the current rect_mode to (x, y, width, height), normalising to a
+   // corner + size. Shared by buildRectGeometry() and any direct-to-batch
+   // rect path.
+   void applyRectMode(float &x, float &y, float &width, float &height) const {
       if (rect_mode == CORNERS) {
          width = width - x;
          height = height - y;
@@ -998,7 +1037,13 @@ public:
          x = x - width / 2;
          y = y - height / 2;
       }
-      PShape shape = createShape();//( std::move(rect_opt) );
+   }
+
+   // Populate `shape` with the geometry for a rect at (x, y) with the given
+   // size, applying the current rect_mode. Shared by the managed createRect()
+   // API and the unmanaged immediate-mode rect() path.
+   void buildRectGeometry(PShape &shape, float x, float y, float width, float height) {
+      applyRectMode(x, y, width, height);
       shape.beginShape(CONVEX_POLYGON);
       shape.normal(0,0,1);
       shape.vertex(x,y);
@@ -1007,6 +1052,11 @@ public:
       shape.vertex(x,y+height);
       shape.index( { 0,1,2,0,2,3 } );
       shape.endShape(CLOSE);
+   }
+
+   PShape createRect(float x, float y, float width, float height) {
+      PShape shape = mkShape();
+      buildRectGeometry(shape, x, y, width, height);
       return shape;
    }
 

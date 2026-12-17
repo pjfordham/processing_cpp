@@ -117,6 +117,7 @@ class PShape {
    std::shared_ptr<PShapeImpl> impl;
    PShape( std::shared_ptr<PShapeImpl> impl_ , bool );
    friend PShape mkShape();
+   friend PShape mkShapeUnmanaged();
  public:
    static void init();
    static void optimize();
@@ -395,5 +396,6 @@ PShape drawUntexturedFilledEllipse(float x, float y, float width, float height, 
 PShape loadShapeOBJ(std::string_view objPath);
 PShape loadShape(std::string_view objPath);
 PShape mkShape();
+PShape mkShapeUnmanaged();
 
 #endif
