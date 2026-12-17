@@ -820,39 +820,66 @@ public:
       image(i,x,y);
    }
 
+   // True when the resolved style is simple enough to emit geometry directly
+   // into a sub-batch, skipping the PShapeImpl allocation, the cmds vector and
+   // the _flatten walk. The sub-batch's transform and texture are stored in
+   // the VAO's slot lists (shared path), so callers must NOT push to
+   // batch_transforms/batch_textures — those are only consumed by legacy
+   // (non-shared) VAOs.
+   static bool canUseDirectBatch(const flat_style_t &style) {
+      return !style.texture_enabled && !style.draw_normals;
+   }
+
+   // Mirrors Java Processing's Tessellator.noCapsJoins(): the fast quad path
+   // is only taken when the effective stroke weight (scaled by the current
+   // transform) is below a threshold. Thicker strokes fall back to the PShape
+   // path, where caps and joins are honoured.
+   static constexpr float MIN_CAPS_JOINS_WEIGHT = 1.5F;
+
+   bool noCapsJoins(const flat_style_t &style) {
+      // Scale the stroke weight by the current transform, matching the
+      // "zoom level" scaling Java Processing applies.
+      glm::mat4 m = _shape.getShapeMatrix().glm_data();
+      float scale = std::cbrt(std::abs(glm::determinant(glm::mat3(m))));
+      return scale * style.stroke_weight < MIN_CAPS_JOINS_WEIGHT;
+   }
+
+   // Emit a single quad (4 vertices, 2 triangles) directly into a sub-batch
+   // using the given fill colour. Shared by the rect() and line() fast paths.
+   void emitQuadDirect(PVector p0, PVector p1, PVector p2, PVector p3,
+                       const flat_style_t &style, color fill_color) {
+      gl::color_t fill = flatten_color_mode(fill_color);
+      gl::color_t ambient = style.ambient_enabled
+         ? flatten_color_mode(style.ambient_color) : fill;
+      gl::color_t spec = flatten_color_mode(style.specular);
+      gl::color_t emis = flatten_color_mode(style.emissive);
+      glm::vec3 normal{0.0F, 0.0F, 1.0F};
+
+      gl::batch_t::sub_batch_t sb(batch, 4, false,
+                                  _shape.getShapeMatrix().glm_data(),
+                                  gl::texture_t::blank());
+      auto i0 = sb.add_vertex({p0.x, p0.y, p0.z}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+      auto i1 = sb.add_vertex({p1.x, p1.y, p1.z}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+      auto i2 = sb.add_vertex({p2.x, p2.y, p2.z}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+      auto i3 = sb.add_vertex({p3.x, p3.y, p3.z}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
+      sb.add_index(i0); sb.add_index(i1); sb.add_index(i2);
+      sb.add_index(i0); sb.add_index(i2); sb.add_index(i3);
+
+      pixels_current = false;
+   }
+
    void rect(float x, float y, float _width, float _height) {
       flat_style_t style = _shape.getStyle().resolve_style(default_style);
 
-      // Fast path: filled, unstroked, untextured, no normals. Emit the quad
-      // directly into a shared sub-batch, skipping the PShapeImpl allocation,
-      // the cmds vector and the _flatten walk. The sub-batch's transform and
-      // texture are stored in the VAO's slot lists (shared path), so we do
-      // NOT push to batch_transforms/batch_textures here — those are only
-      // consumed by legacy (non-shared) VAOs.
-      if (!style.stroke_enabled && !style.texture_enabled && !style.draw_normals) {
+      // Fast path: filled, unstroked, untextured, no normals.
+      if (canUseDirectBatch(style) && !style.stroke_enabled) {
          if (!style.fill_enabled) {
             return;
          }
          applyRectMode(x, y, _width, _height);
-
-         gl::color_t fill = flatten_color_mode(style.fill_color);
-         gl::color_t ambient = style.ambient_enabled
-            ? flatten_color_mode(style.ambient_color) : fill;
-         gl::color_t spec = flatten_color_mode(style.specular);
-         gl::color_t emis = flatten_color_mode(style.emissive);
-         glm::vec3 normal{0.0F, 0.0F, 1.0F};
-
-         gl::batch_t::sub_batch_t sb(batch, 4, false,
-                                     _shape.getShapeMatrix().glm_data(),
-                                     gl::texture_t::blank());
-         auto i0 = sb.add_vertex({x, y, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
-         auto i1 = sb.add_vertex({x+_width, y, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
-         auto i2 = sb.add_vertex({x+_width, y+_height, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
-         auto i3 = sb.add_vertex({x, y+_height, 0}, normal, {0,0}, fill, ambient, spec, emis, style.shininess);
-         sb.add_index(i0); sb.add_index(i1); sb.add_index(i2);
-         sb.add_index(i0); sb.add_index(i2); sb.add_index(i3);
-
-         pixels_current = false;
+         emitQuadDirect({x, y, 0}, {x+_width, y, 0},
+                        {x+_width, y+_height, 0}, {x, y+_height, 0},
+                        style, style.fill_color);
          return;
       }
 
@@ -970,6 +997,42 @@ public:
    }
 
    void line(float x1, float y1, float z1, float x2, float y2, float z2) {
+      flat_style_t style = _shape.getStyle().resolve_style(default_style);
+
+      // Fast path: stroked, untextured, no normals, no fill, and a cap that
+      // matches the plain quad we emit. SQUARE is flush at the endpoints;
+      // PROJECT (and ROUND, which we treat as PROJECT for narrow lines) extend
+      // the quad by half the stroke weight at each end. Emit the stroke quad
+      // directly into a sub-batch instead of going through PShape. The slow
+      // path also normalises the line direction inside the stroke pipeline, so
+      // the sqrt here is not extra work — it just avoids the PShapeImpl
+      // allocation, the cmds vector and the _flatten walk.
+      if (canUseDirectBatch(style) && style.stroke_enabled && noCapsJoins(style) &&
+          !scene.anyLights()) {
+         float dx = x2 - x1;
+         float dy = y2 - y1;
+         float len = std::sqrt(dx * dx + dy * dy);
+         if (len > 0.0F) {
+            float half = style.stroke_weight / 2.0F;
+            float nx = -dy / len * half;
+            float ny =  dx / len * half;
+            // Extend the quad by half the stroke weight at each end for
+            // PROJECT/ROUND caps; SQUARE is flush at the endpoints.
+            float ex = 0.0F;
+            float ey = 0.0F;
+            if (style.stroke_end_cap == PROJECT || style.stroke_end_cap == ROUND) {
+               ex = dx / len * half;
+               ey = dy / len * half;
+            }
+            emitQuadDirect({x1 + nx - ex, y1 + ny - ey, z1},
+                           {x2 + nx + ex, y2 + ny + ey, z2},
+                           {x2 - nx + ex, y2 - ny + ey, z2},
+                           {x1 - nx - ex, y1 - ny - ey, z1},
+                           style, style.stroke_color);
+            return;
+         }
+      }
+
       PShape pshape = createLine( x1, y1, z1, x2, y2, z2);
       shape( pshape );
    }
