@@ -529,7 +529,7 @@ public:
       if ( this->immediateMode ) {
          normal_.reset();
       } else {
-         cmds.emplace_back( command_t::type_t::NONORMAL, 0,0,0, 0.0F, 0.0F, 0, PImage{} );
+         cmds.emplace_back( command_t::type_t::NONORMAL, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0, PImage{} );
       }
    }
 
