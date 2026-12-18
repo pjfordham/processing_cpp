@@ -24,97 +24,6 @@
 #include "processing_opengl_texture.h"
 #include "processing_task_queue.h"
 
-// Screen-space line shader. Mirrors the one built into line_batch_t::render so
-// the test exercises the same vertex/fragment logic.
-static const char *line_vertex_src = R"(
-#version 400
-in vec3 position;
-in vec3 prev;
-in vec3 next;
-in vec4 color;
-in float weight;
-in int mindex;
-in int tunit;
-in float side;
-
-uniform mat4 PVmatrix;
-uniform mat4 Mmatrix[16];
-uniform vec2 viewport;
-
-out vec4 vertColor;
-out vec2 vScreenPos;
-out vec2 vScreenA;
-out vec2 vScreenB;
-out float vhalfW;
-flat out int vertTindex;
-
-vec2 to_screen(vec4 clip) {
-   return (clip.xy / clip.w) * viewport * 0.5;
-}
-
-void main() {
-   mat4 M = Mmatrix[mindex];
-   vec4 clipP = PVmatrix * M * vec4(position, 1.0);
-   vec4 clipPrev = PVmatrix * M * vec4(prev, 1.0);
-   vec4 clipNext = PVmatrix * M * vec4(next, 1.0);
-
-   vec2 screenP = to_screen(clipP);
-   vec2 screenPrev = to_screen(clipPrev);
-   vec2 screenNext = to_screen(clipNext);
-
-   vec2 d0 = screenP - screenPrev;
-   vec2 d1 = screenNext - screenP;
-   float l0 = length(d0);
-   float l1 = length(d1);
-   vec2 n0 = l0 > 1e-6 ? vec2(-d0.y, d0.x) / l0 : vec2(0.0);
-   vec2 n1 = l1 > 1e-6 ? vec2(-d1.y, d1.x) / l1 : vec2(0.0);
-   if (l0 <= 1e-6) n0 = n1;
-   if (l1 <= 1e-6) n1 = n0;
-
-   vec2 miter = n0 + n1;
-   float mlen = length(miter);
-   miter = mlen > 1e-6 ? miter / mlen : n0;
-   float scale = 1.0 / max(dot(miter, n0), 0.25);
-
-   float halfW = weight * 0.5;
-   float expand = halfW + 1.0;
-
-   vec2 offsetPx = miter * expand * scale * side;
-   vec2 offsetNdc = offsetPx / (viewport * 0.5);
-
-   gl_Position = clipP;
-   gl_Position.xy += offsetNdc * clipP.w;
-
-   vScreenPos = screenP + offsetPx;
-   vScreenA = screenP;
-   vScreenB = (l1 > 1e-6) ? screenNext : screenPrev;
-   vhalfW = halfW;
-   vertColor = color;
-   vertTindex = tunit;
-}
-)";
-
-static const char *line_fragment_src = R"(
-#version 400
-in vec4 vertColor;
-in vec2 vScreenPos;
-in vec2 vScreenA;
-in vec2 vScreenB;
-in float vhalfW;
-flat in int vertTindex;
-out vec4 fragColor;
-
-void main() {
-   vec2 dir = vScreenB - vScreenA;
-   float len = length(dir);
-   dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
-   vec2 normal = vec2(-dir.y, dir.x);
-   float d = abs(dot(vScreenPos - vScreenA, normal));
-   float aa = 1.0 - smoothstep(vhalfW - 0.5, vhalfW + 0.5, d);
-   if (aa <= 0.0) discard;
-   fragColor = vec4(vertColor.rgb, vertColor.a * aa);
-}
-)";
 
 // Standard C/C++ macro definitions of pi, so the test does not depend on the
 // PI/TWO_PI/HALF_PI constants from processing_math.h.
@@ -128,38 +37,9 @@ void main() {
 // Minimal vertex/fragment shaders. The vertex shader consumes the attributes
 // the batch_t binds (position, color, mindex) and applies the per-vertex
 // transform selected by mindex from the Mmatrix uniform array.
-static const char *vertex_src = R"(
-#version 330 core
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in vec4 color;
-layout(location = 3) in vec2 texCoord;
-layout(location = 4) in int tunit;
-layout(location = 5) in int mindex;
-layout(location = 6) in vec4 ambient;
-layout(location = 7) in vec4 specular;
-layout(location = 8) in vec4 emissive;
-layout(location = 9) in float shininess;
+static const char *vertex_src = gl::shader_t::flat_vertex_shader_source();
 
-uniform mat4 Mmatrix[16];
-uniform mat4 PVmatrix;
-
-out vec4 vColor;
-
-void main() {
-   gl_Position = PVmatrix * Mmatrix[mindex] * vec4(position, 1.0);
-   vColor = color;
-}
-)";
-
-static const char *fragment_src = R"(
-#version 330 core
-in vec4 vColor;
-out vec4 fragColor;
-void main() {
-   fragColor = vColor;
-}
-)";
+static const char *fragment_src = gl::shader_t::flat_fragment_shader_source();
 
 static void key_callback(GLFWwindow *window, int key, int /*scancode*/,
                          int action, int /*mods*/) {
@@ -279,9 +159,15 @@ int main() {
       gl::shader_t shader(vertex_src, fragment_src);
       fmt::print(stderr, "Shader created, entering loop\n");
 
-      // Screen-space line batch. Rebuilt every frame so the lines rotate.
+      // Screen-space line batches. Rebuilt every frame so the lines rotate.
+      // Standalone segments and connected polylines use separate batch types
+      // and shaders so each path's logic is unambiguous.
       gl::line_batch_t lines;
-      gl::shader_t line_shader(line_vertex_src, line_fragment_src);
+      gl::shader_t line_shader(gl::line_batch_t::vertex_shader_source(),
+                               gl::line_batch_t::fragment_shader_source());
+      gl::polyline_batch_t polylines;
+      gl::shader_t polyline_shader(gl::polyline_batch_t::vertex_shader_source(),
+                                   gl::polyline_batch_t::fragment_shader_source());
 
       // The second triangle is rebuilt every frame with rotated vertices, so
       // it is a transient batch: it is created fresh each frame, uploaded
@@ -359,11 +245,26 @@ int main() {
             float c = std::cos(angle), s = std::sin(angle);
             glm::vec3 ax = { c, s, 0.0f };
             glm::vec3 ay = { -s, c, 0.0f };
-            lines.add_segment(ax * 0.8f, -ax * 0.8f, {1, 1, 0, 1}, 6.0f, 0);
+            lines.add_segment(ax * 0.8f, -ax * 0.8f,
+                              {1, 1, 0, 1}, {1, 0, 1, 1},
+                              6.0f, 2.0f, 0);
             lines.add_segment(ay * 0.8f, -ay * 0.8f, {0, 1, 1, 1}, 2.0f, 0);
             lines.add_segment({-0.9f, -0.9f, 0.0f}, {0.9f, 0.9f, 0.0f},
                               {1, 0, 1, 1}, 12.0f, 0);
-            // A thick zig-zag polyline to exercise miter joins.
+            // Per-endpoint color and width: a tapered segment that fades from
+            // red to blue and from thick to thin.
+            lines.add_segment({-0.9f, 0.9f, 0.0f}, {0.9f, -0.9f, 0.0f},
+                              {1, 0, 0, 1}, {0, 0, 1, 1},
+                              16.0f, 2.0f, 0);
+            std::vector<glm::mat4> line_transforms = { line_transform };
+            lines.render(fb, scene, line_shader, line_transforms, 640, 480);
+         }
+
+         // A thick zig-zag polyline to exercise miter joins. Polylines use
+         // their own batch type and shader.
+         polylines.clear();
+         {
+            glm::mat4 polyline_transform = glm::mat4(1.0f);
             std::vector<glm::vec3> zig = {
                {-0.9f,  0.6f, 0.0f},
                {-0.5f,  0.9f, 0.0f},
@@ -371,9 +272,21 @@ int main() {
                { 0.3f,  0.9f, 0.0f},
                { 0.7f,  0.6f, 0.0f},
             };
-            lines.add_polyline(zig, {0.2f, 1.0f, 0.2f, 1}, 10.0f, 0);
-            std::vector<glm::mat4> line_transforms = { line_transform };
-            lines.render(fb, scene, line_shader, line_transforms, 640, 480);
+            // Per-vertex color and a slowly reducing width: the zig-zag fades
+            // from blue through green, yellow and orange to red and tapers
+            // from 12px to 4px. The colors are spread out so each vertex is
+            // distinct.
+            std::vector<glm::vec4> zig_colors = {
+               {0.0f, 0.2f, 1.0f, 1},
+               {0.0f, 1.0f, 0.2f, 1},
+               {1.0f, 1.0f, 0.0f, 1},
+               {1.0f, 0.4f, 0.0f, 1},
+               {1.0f, 0.0f, 0.0f, 1},
+            };
+            std::vector<float> zig_weights = { 12.0f, 10.0f, 8.0f, 6.0f, 4.0f };
+            polylines.add_polyline(zig, zig_colors, zig_weights, 0);
+            std::vector<glm::mat4> polyline_transforms = { polyline_transform };
+            polylines.render(fb, scene, polyline_shader, polyline_transforms, 640, 480);
          }
 
          // Present: blit the offscreen color buffer to the window, then swap.

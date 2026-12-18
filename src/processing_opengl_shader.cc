@@ -156,4 +156,41 @@ namespace gl {
       uniforms4i[id] = {v1, v2, v3, v4};
    }
 
+   const char *shader_t::flat_fragment_shader_source() {
+      return R"glsl(
+#version 330 core
+in vec4 vColor;
+out vec4 fragColor;
+void main() {
+   fragColor = vColor;
+}
+)glsl";
+   }
+
+   const char *shader_t::flat_vertex_shader_source() {
+      return R"glsl(
+#version 330 core
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec4 color;
+layout(location = 3) in vec2 texCoord;
+layout(location = 4) in int tunit;
+layout(location = 5) in int mindex;
+layout(location = 6) in vec4 ambient;
+layout(location = 7) in vec4 specular;
+layout(location = 8) in vec4 emissive;
+layout(location = 9) in float shininess;
+
+uniform mat4 Mmatrix[16];
+uniform mat4 PVmatrix;
+
+out vec4 vColor;
+
+void main() {
+   gl_Position = PVmatrix * Mmatrix[mindex] * vec4(position, 1.0);
+   vColor = color;
+}
+)glsl";
+   }
+
 } // namespace gl

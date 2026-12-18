@@ -373,81 +373,204 @@ namespace gl {
 
   };
 
-   // A single vertex of a screen-space expanded polyline. Each polyline point
-   // is submitted as two vertices (one per side of the line). The vertex
-   // shader projects the point and its two neighbours, computes the miter
-   // direction from the two adjacent segment normals, and offsets the vertex
-   // by (weight/2 + 1) pixels along that miter. This is the same technique
-   // Java Processing uses: a continuous triangle strip where each interior
-   // vertex is offset along the miter, so joins fall out naturally with no
-   // separate join geometry. The fragment shader fades the alpha across the
-   // 1px anti-aliasing margin. Butt caps only.
-   struct line_vertex_t {
-      glm::vec3 position;   // this polyline point
-      glm::vec3 prev;       // previous point (== position at the start)
-      glm::vec3 next;       // next point (== position at the end)
-      color_t fill;
-      float weight;         // stroke width in pixels
-      int mindex;           // transform slot
-      int tunit;            // texture slot (unused for now)
-      float side;           // -1 or +1, which side of the centerline
-   };
 
-   // Batch of screen-space lines. Owns its own VAO/VBO and shader. Kept
-   // separate from batch_t so the triangle path is untouched.
-   class line_batch_t {
-      attribute_t Position;
-      attribute_t Prev;
-      attribute_t Next;
-      attribute_t Color;
-      attribute_t Weight;
-      attribute_t MIndex;
-      attribute_t TUnit;
-      attribute_t Side;
-      uniform_t Mmatrix;
-      uniform_t Viewport;
-      GLuint vao = 0;
-      GLuint vbo = 0;
-      std::vector<line_vertex_t> vertices;
-      // One entry per polyline: the [start, start+count) range of vertices that
-      // form a single triangle strip. Each polyline is drawn separately so
-      // independent segments/polylines are not stitched together.
-      struct strip_range_t { int start; int count; };
-      std::vector<strip_range_t> strips;
-      bool needs_upload = true;
+    // Per-point data for the polyline path. Points are stored once per polyline
+    // as [pad, p0, p1, ..., pn-1, pad] (front pad == p0, back pad == pn-1), and
+    // the four point attributes (linePrev/lineStart/lineEnd/lineNext) read a
+    // sliding 4-wide window out of this buffer. Color and weight are stored the
+    // same way and read with the same sliding window, so the color/weight at a
+    // join is shared by both adjacent windows (matching the miter behavior).
+    //
+    // Instance i corresponds to the window points[i .. i+3], i.e. the segment
+    // points[i+1] -> points[i+2] with neighbors points[i] and points[i+3].
+    struct polyline_point_t {
+       glm::vec3 position;   // world-space point
+       color_t fill;         // color at this point
+       float weight;         // stroke width in pixels at this point
+       int mindex;           // transform slot
+       int tunit;            // texture slot (unused for now)
+    };
 
-   public:
-      line_batch_t();
-      ~line_batch_t();
+    // Per-instance data for the standalone segment path. A standalone segment
+    // has no neighbors, so it carries its two endpoints directly and the
+    // segment shader expands a quad perpendicular to end - start with butt caps
+    // at both ends. No miter logic, no degenerate-window handling.
+    struct segment_instance_t {
+       glm::vec3 start;      // segment start (world space)
+       glm::vec3 end;        // segment end (world space)
+       color_t fill_start;   // color at the start endpoint
+       color_t fill_end;     // color at the end endpoint
+       float weight_start;   // stroke width in pixels at the start endpoint
+       float weight_end;     // stroke width in pixels at the end endpoint
+       int mindex;           // transform slot
+       int tunit;            // texture slot (unused for now)
+    };
 
-      line_batch_t(const line_batch_t&) = delete;
-      line_batch_t& operator=(const line_batch_t&) = delete;
+    // Batch of standalone screen-space line segments. Owns its own VAO/VBOs
+    // and shader. Kept separate from batch_t so the triangle path is untouched,
+    // and separate from polyline_batch_t so the segment shader never has to
+    // distinguish a real butt cap from a polyline boundary pad window.
+    //
+    // Each instance carries its endpoints directly in segment_instance_t and
+    // the segment shader expands a quad perpendicular to end - start with butt
+    // caps at both ends. No miter logic, no degenerate-window handling.
+    class line_batch_t {
+       attribute_t SegStart;
+       attribute_t SegEnd;
+       attribute_t SegColor;
+       attribute_t SegColorEnd;
+       attribute_t SegWeight;
+       attribute_t SegWeightEnd;
+       attribute_t SegMIndex;
+       attribute_t SegTUnit;
+       uniform_t SegMmatrix;
+       uniform_t SegViewport;
 
-      // Append one segment. weight is in pixels. mindex selects the transform
-      // slot in the Mmatrix uniform array.
-      void add_segment(const glm::vec3 &a, const glm::vec3 &b,
-                       const color_t &c, float weight, int mindex, int tunit = -1);
+       GLuint vao = 0;
+       GLuint segment_vbo = 0;
 
-      // Append a connected polyline as a triangle strip. Each point becomes two
-      // vertices (one per side); interior vertices are offset along the miter
-      // so joins are seamless. `points` must contain at least two vertices.
-      void add_polyline(const std::vector<glm::vec3> &points,
+       // Per-segment instances.
+       std::vector<segment_instance_t> segment_instances;
+
+       bool needs_upload = true;
+
+    public:
+       line_batch_t();
+       ~line_batch_t();
+
+       line_batch_t(const line_batch_t&) = delete;
+       line_batch_t& operator=(const line_batch_t&) = delete;
+
+       // Append one standalone segment with a single color and width for both
+       // endpoints. weight is in pixels. mindex selects the transform slot in
+       // the Mmatrix uniform array. Uses the segment path (butt caps at both
+       // ends).
+       void add_segment(const glm::vec3 &a, const glm::vec3 &b,
                         const color_t &c, float weight, int mindex, int tunit = -1);
 
-      void clear();
+       // Append one standalone segment with per-endpoint color and width. The
+       // color and width are interpolated along the segment, so the quad is a
+       // trapezoid when the two widths differ. mindex selects the transform
+       // slot in the Mmatrix uniform array. Uses the segment path (butt caps
+       // at both ends).
+       void add_segment(const glm::vec3 &a, const glm::vec3 &b,
+                        const color_t &ca, const color_t &cb,
+                        float weight_a, float weight_b,
+                        int mindex, int tunit = -1);
 
-      size_t vertex_count() const { return vertices.size(); }
+       void clear();
 
-      // Bind the framebuffer, shader and scene, upload any pending vertices,
-      // set the transform/viewport uniforms and issue the draw. All work is
-      // dispatched to the render thread. viewport is the framebuffer size in
-      // pixels.
-      void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
-                  const std::vector<glm::mat4> &transforms,
-                  int viewport_w, int viewport_h);
-   };
+       // Number of standalone segments.
+       size_t vertex_count() const {
+          return segment_instances.size();
+       }
 
-   class frame_t {
+       // Bind the framebuffer, shader and scene, upload any pending instances,
+       // set the transform/viewport uniforms and issue the instanced draw. All
+       // work is dispatched to the render thread. viewport is the framebuffer
+       // size in pixels.
+       void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                   const std::vector<glm::mat4> &transforms,
+                   int viewport_w, int viewport_h);
+
+       // The GLSL sources used by the standalone segment renderer. Exposed so
+       // tests can build a shader_t from the exact same sources instead of
+       // keeping a copy that can drift.
+       static const char *vertex_shader_source();
+       static const char *fragment_shader_source();
+    };
+
+    // Batch of connected screen-space polylines. Owns its own VAO/VBOs and
+    // shader. Kept separate from line_batch_t so the polyline shader only ever
+    // sees polyline windows (where the degenerate cases are unambiguous).
+    //
+    // Points are stored once per polyline as [pad, p0, p1, ..., pn-1, pad]
+    // (front pad == p0, back pad == pn-1). Four attributes (linePrev,
+    // lineStart, lineEnd, lineNext) read the same point VBO at offsets
+    // 0/1/2/3 * sizeof(vec3), stride sizeof(vec3), divisor 1. Instance i reads
+    // the 4-wide window points[i .. i+3]. One instance per window position,
+    // including the degenerate boundary windows, which the vertex shader
+    // collapses off-screen. Interior vertices get miter joins; the two ends get
+    // butt caps.
+    class polyline_batch_t {
+       attribute_t LinePrev;
+       attribute_t LineStart;
+       attribute_t LineEnd;
+       attribute_t LineNext;
+       attribute_t ColorPrev;
+       attribute_t ColorStart;
+       attribute_t ColorEnd;
+       attribute_t ColorNext;
+       attribute_t WeightPrev;
+       attribute_t WeightStart;
+       attribute_t WeightEnd;
+       attribute_t WeightNext;
+       attribute_t MIndex;
+       attribute_t TUnit;
+       uniform_t Mmatrix;
+       uniform_t Viewport;
+
+       GLuint vao = 0;
+       GLuint point_vbo = 0;
+
+       // Shared point buffer (with pads). Color and weight live in the same
+       // buffer and are read with the same sliding 4-wide window as position.
+       std::vector<polyline_point_t> points;
+
+       bool needs_upload = true;
+
+    public:
+       polyline_batch_t();
+       ~polyline_batch_t();
+
+       polyline_batch_t(const polyline_batch_t&) = delete;
+       polyline_batch_t& operator=(const polyline_batch_t&) = delete;
+
+       // Append a connected polyline with a single color and width for every
+       // point. Points are stored once with a pad at each end, and one window
+       // instance is emitted per window position (including the degenerate
+       // boundary windows, which the shader skips). Interior vertices get
+       // miter joins; the two ends get butt caps. `points` must contain at
+       // least two vertices.
+       void add_polyline(const std::vector<glm::vec3> &points,
+                         const color_t &c, float weight, int mindex, int tunit = -1);
+
+       // Append a connected polyline with per-point color and width. `colors`
+       // and `weights` must have the same length as `points`. The color and
+       // width are interpolated along each segment, so the quad is a trapezoid
+       // when adjacent widths differ. Because each point is stored once, the
+       // miter at a join uses that point's single weight, so the two adjacent
+       // segments meet exactly at the miter point. `points` must contain at
+       // least two vertices.
+       void add_polyline(const std::vector<glm::vec3> &points,
+                         const std::vector<color_t> &colors,
+                         const std::vector<float> &weights,
+                         int mindex, int tunit = -1);
+
+       void clear();
+
+       // Number of polyline window instances (one per window position,
+       // including the degenerate boundary windows).
+       size_t vertex_count() const {
+          return points.size() >= 4 ? points.size() - 3 : 0;
+       }
+
+       // Bind the framebuffer, shader and scene, upload any pending instances,
+       // set the transform/viewport uniforms and issue the instanced draw. All
+       // work is dispatched to the render thread. viewport is the framebuffer
+       // size in pixels.
+       void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                   const std::vector<glm::mat4> &transforms,
+                   int viewport_w, int viewport_h);
+
+       // The GLSL sources used by the polyline renderer. Exposed so tests can
+       // build a shader_t from the exact same sources instead of keeping a copy
+       // that can drift.
+       static const char *vertex_shader_source();
+       static const char *fragment_shader_source();
+    };
+
+    class frame_t {
       struct geometry_t {
          batch_t_ptr batch;
          std::vector<glm::mat4> transforms;

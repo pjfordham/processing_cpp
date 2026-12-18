@@ -1073,163 +1073,263 @@ namespace gl {
       needs_full_upload_ = true;
    }
 
-   static const char *lineVertexShader = R"glsl(
-#version 400
-in vec3 position;
-in vec3 prev;
-in vec3 next;
-in vec4 color;
-in float weight;
+   // Instanced line shaders.
+   //
+   // Both paths derive the unit-quad corner from gl_VertexID (0..5) instead of
+   // a per-vertex attribute, matching the two triangles:
+   //   0:(0,0) 1:(1,0) 2:(1,1)  3:(0,0) 4:(1,1) 5:(0,1)
+   // quadPos.x interpolates along the segment, quadPos.y offsets perpendicular
+   // to it. Endpoints are transformed by PVmatrix * Mmatrix[mindex] and the
+   // expansion is done in screen space so the width stays constant in pixels.
+   //
+   // Polyline path (sliding window + miter joins):
+   //   Points are stored once per polyline as [pad, p0, p1, ..., pn-1, pad]
+   //   (front pad == p0, back pad == pn-1). Four attributes (linePrev,
+   //   lineStart, lineEnd, lineNext) read the same point VBO at offsets
+   //   0/1/2/3 * sizeof(vec3), stride sizeof(vec3), divisor 1. Instance i
+   //   reads the 4-wide window points[i .. i+3], i.e. the segment
+   //   points[i+1] -> points[i+2] with neighbors points[i] and points[i+3].
+   //   One instance is emitted per window position, including the degenerate
+   //   boundary windows, which the shader collapses off-screen.
+   //
+   //   Example for [A, B, C] -> [A, A, B, C, C]:
+   //     [A, A, B, C] -> draws A->B (butt cap at A, miter at B)
+   //     [A, B, C, C] -> draws B->C (miter at B, butt cap at C)
+   //     [B, C, C, C], [C, C, C, C] -> degenerate, draw nothing
+   //
+   //   Degenerate windows are detected as start == end (zero-length segment)
+   //   or prev == start && next == end (a boundary pad window). Both collapse
+   //   the quad off-screen.
+   static const char *polylineVertexShader = R"glsl(
+#version 330
+in vec3 linePrev;
+in vec3 lineStart;
+in vec3 lineEnd;
+in vec3 lineNext;
+in vec4 colorPrev;
+in vec4 colorStart;
+in vec4 colorEnd;
+in vec4 colorNext;
+in float weightPrev;
+in float weightStart;
+in float weightEnd;
+in float weightNext;
 in int mindex;
 in int tunit;
-in float side;
 
 uniform mat4 PVmatrix;
 uniform mat4 Mmatrix[16];
 uniform vec2 viewport;
 
-out vec4 vertColor;
-out vec2 vScreenPos;
-out vec2 vScreenA;
-out vec2 vScreenB;
-out float vhalfW;
-flat out int vertTindex;
+out vec4 vColor;
+
+vec2 to_screen(vec4 clip) {
+   return (clip.xy / clip.w) * viewport * 0.5;
+}
+
+// Compute the miter offset direction and scale at an endpoint. `n0` is the
+// normal of the segment on one side, `n1` the normal of the segment on the
+// other side. At a polyline end one of them is degenerate (zero), so we fall
+// back to the other (butt cap). The miter length is halfW / dot(miter, n),
+// clamped to avoid spikes at very sharp corners.
+vec2 miter_offset(vec2 n0, vec2 n1, float halfW, float side) {
+   vec2 base = length(n0) > 1e-6 ? n0 : n1;
+   vec2 miter = n0 + n1;
+   float mlen = length(miter);
+   miter = mlen > 1e-6 ? miter / mlen : base;
+   float scale = 1.0 / max(dot(miter, base), 0.25);
+   return miter * halfW * scale * side;
+}
+
+void main() {
+   int vid = gl_VertexID;
+   vec2 quadPos = vec2(
+      (vid == 1 || vid == 2 || vid == 4) ? 1.0 : 0.0,
+      (vid == 2 || vid == 4 || vid == 5) ? 1.0 : 0.0);
+
+   // Degenerate window: zero-length segment, or a boundary pad window where
+   // prev == start and next == end. Collapse the quad off-screen so it draws
+   // nothing.
+   if (lineStart == lineEnd || (linePrev == lineStart && lineNext == lineEnd)) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vColor = vec4(0.0);
+      return;
+   }
+
+   mat4 M = Mmatrix[mindex];
+   vec4 clipA = PVmatrix * M * vec4(lineStart, 1.0);
+   vec4 clipB = PVmatrix * M * vec4(lineEnd, 1.0);
+   vec4 clipPrev = PVmatrix * M * vec4(linePrev, 1.0);
+   vec4 clipNext = PVmatrix * M * vec4(lineNext, 1.0);
+
+   vec2 screenA = to_screen(clipA);
+   vec2 screenB = to_screen(clipB);
+   vec2 screenPrev = to_screen(clipPrev);
+   vec2 screenNext = to_screen(clipNext);
+
+   // Segment direction and normal.
+   vec2 d = screenB - screenA;
+   float len = length(d);
+   vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+   vec2 normal = vec2(-dir.y, dir.x);
+
+   // Incoming segment (prev -> start) and outgoing segment (end -> next)
+   // normals, used for the miter at each endpoint.
+   vec2 dPrev = screenA - screenPrev;
+   float lPrev = length(dPrev);
+   vec2 nPrev = lPrev > 1e-6 ? vec2(-dPrev.y, dPrev.x) / lPrev : vec2(0.0);
+
+   vec2 dNext = screenNext - screenB;
+   float lNext = length(dNext);
+   vec2 nNext = lNext > 1e-6 ? vec2(-dNext.y, dNext.x) / lNext : vec2(0.0);
+
+   // Each endpoint uses its own weight for the miter. Because each point is
+   // stored once, the weight at a join is the same for both adjacent windows,
+   // so the two segments meet exactly at the miter point. The window's
+   // start/end color and weight are the middle two entries of the 4-wide
+   // window (colorStart/colorEnd, weightStart/weightEnd); the outer two
+   // (colorPrev/colorNext, weightPrev/weightNext) are unused here but keep the
+   // attribute layout symmetric with the point attributes.
+   float halfWStart = weightStart * 0.5;
+   float halfWEnd = weightEnd * 0.5;
+   float side = quadPos.y * 2.0 - 1.0;
+
+   // Miter offset at the start endpoint (between prev segment and this one)
+   // and at the end endpoint (between this segment and next).
+   vec2 offA = miter_offset(nPrev, normal, halfWStart, side);
+   vec2 offB = miter_offset(normal, nNext, halfWEnd, side);
+
+   // Interpolate the centerline along the segment, then add the miter offset
+   // for the selected endpoint.
+   vec2 center = mix(screenA, screenB, quadPos.x);
+   vec2 miterOff = mix(offA, offB, quadPos.x);
+   vec2 screenP = center + miterOff;
+
+   // Convert the screen-space position back to clip space. to_screen already
+   // accounts for the Y-flip applied by the view matrix, so map straight back
+   // without flipping again.
+   vec2 ndc = screenP / (viewport * 0.5);
+   gl_Position = vec4(ndc.x, ndc.y, 0.0, 1.0);
+
+   vColor = mix(colorStart, colorEnd, quadPos.x);
+}
+)glsl";
+
+   // Standalone segment path: direct endpoints + butt caps. No prev/next and
+   // no miter logic, so there is no ambiguity to resolve: the quad is simply
+   // expanded perpendicular to end - start by halfW at both ends.
+   static const char *segmentVertexShader = R"glsl(
+#version 330
+in vec3 lineStart;
+in vec3 lineEnd;
+in vec4 colorStart;
+in vec4 colorEnd;
+in float weightStart;
+in float weightEnd;
+in int mindex;
+in int tunit;
+
+uniform mat4 PVmatrix;
+uniform mat4 Mmatrix[16];
+uniform vec2 viewport;
+
+out vec4 vColor;
 
 vec2 to_screen(vec4 clip) {
    return (clip.xy / clip.w) * viewport * 0.5;
 }
 
 void main() {
+   int vid = gl_VertexID;
+   vec2 quadPos = vec2(
+      (vid == 1 || vid == 2 || vid == 4) ? 1.0 : 0.0,
+      (vid == 2 || vid == 4 || vid == 5) ? 1.0 : 0.0);
+
    mat4 M = Mmatrix[mindex];
-   vec4 clipP = PVmatrix * M * vec4(position, 1.0);
-   vec4 clipPrev = PVmatrix * M * vec4(prev, 1.0);
-   vec4 clipNext = PVmatrix * M * vec4(next, 1.0);
+   vec2 screenA = to_screen(PVmatrix * M * vec4(lineStart, 1.0));
+   vec2 screenB = to_screen(PVmatrix * M * vec4(lineEnd, 1.0));
 
-   vec2 screenP = to_screen(clipP);
-   vec2 screenPrev = to_screen(clipPrev);
-   vec2 screenNext = to_screen(clipNext);
-
-   // Normal of the incoming and outgoing segments. At the ends prev/next equal
-   // position, so the corresponding direction is degenerate; fall back to the
-   // other segment's normal so the end vertices are offset perpendicular to
-   // the single segment they belong to (butt cap).
-   vec2 d0 = screenP - screenPrev;
-   vec2 d1 = screenNext - screenP;
-   float l0 = length(d0);
-   float l1 = length(d1);
-   vec2 n0 = l0 > 1e-6 ? vec2(-d0.y, d0.x) / l0 : vec2(0.0);
-   vec2 n1 = l1 > 1e-6 ? vec2(-d1.y, d1.x) / l1 : vec2(0.0);
-   if (l0 <= 1e-6) n0 = n1;
-   if (l1 <= 1e-6) n1 = n0;
-
-   // Miter direction is the normalized sum of the two normals; the miter
-   // length is halfW / cos(theta/2) = halfW / dot(miter, n0). Clamp the scale
-   // to avoid spikes at very sharp corners.
-   vec2 miter = n0 + n1;
-   float mlen = length(miter);
-   miter = mlen > 1e-6 ? miter / mlen : n0;
-   float scale = 1.0 / max(dot(miter, n0), 0.25);
-
-   float halfW = weight * 0.5;
-   float expand = halfW + 1.0;
-
-   vec2 offsetPx = miter * expand * scale * side;
-   vec2 offsetNdc = offsetPx / (viewport * 0.5);
-
-   gl_Position = clipP;
-   gl_Position.xy += offsetNdc * clipP.w;
-
-   // Screen-space position of this vertex (after the offset), and the segment
-   // it belongs to, so the fragment shader can compute the true perpendicular
-   // distance to the centerline. For interior vertices we use the outgoing
-   // segment; the miter offset already places the vertex correctly for both.
-   vScreenPos = screenP + offsetPx;
-   vScreenA = screenP;
-   vScreenB = (l1 > 1e-6) ? screenNext : screenPrev;
-   vhalfW = halfW;
-   vertColor = color;
-   vertTindex = tunit;
-}
-)glsl";
-
-   static const char *lineFragmentShader = R"glsl(
-#version 400
-in vec4 vertColor;
-in vec2 vScreenPos;
-in vec2 vScreenA;
-in vec2 vScreenB;
-in float vhalfW;
-flat in int vertTindex;
-out vec4 fragColor;
-
-void main() {
-   vec2 dir = vScreenB - vScreenA;
-   float len = length(dir);
-   dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
+   vec2 d = screenB - screenA;
+   float len = length(d);
+   vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
    vec2 normal = vec2(-dir.y, dir.x);
-   float d = abs(dot(vScreenPos - vScreenA, normal));
-   float aa = 1.0 - smoothstep(vhalfW - 0.5, vhalfW + 0.5, d);
-   if (aa <= 0.0) discard;
-   fragColor = vec4(vertColor.rgb, vertColor.a * aa);
+
+   // Interpolate the half-width along the segment so the quad is a trapezoid
+   // when the two endpoint widths differ.
+   float halfW = mix(weightStart, weightEnd, quadPos.x) * 0.5;
+   float side = quadPos.y * 2.0 - 1.0;
+
+   vec2 center = mix(screenA, screenB, quadPos.x);
+   vec2 screenP = center + normal * halfW * side;
+
+   vec2 ndc = screenP / (viewport * 0.5);
+   gl_Position = vec4(ndc.x, ndc.y, 0.0, 1.0);
+
+   vColor = mix(colorStart, colorEnd, quadPos.x);
 }
 )glsl";
+
+   const char *polyline_batch_t::vertex_shader_source() {
+      return polylineVertexShader;
+   }
+
+   const char *polyline_batch_t::fragment_shader_source() {
+      return shader_t::flat_fragment_shader_source();
+   }
+
+   const char *line_batch_t::vertex_shader_source() {
+      return segmentVertexShader;
+   }
+
+   const char *line_batch_t::fragment_shader_source() {
+      return shader_t::flat_fragment_shader_source();
+   }
+
+   // ---------------------------------------------------------------------
+   // line_batch_t: standalone segments (direct endpoints + butt caps).
+   // ---------------------------------------------------------------------
 
    line_batch_t::line_batch_t() = default;
 
    line_batch_t::~line_batch_t() {
-      if (vao || vbo) {
-         GLuint v = vao, b = vbo;
-         renderThread.enqueue([v, b] {
+      if (vao || segment_vbo) {
+         GLuint v = vao, s = segment_vbo;
+         renderThread.enqueue([v, s] {
             if (v) glDeleteVertexArrays(1, &v);
-            if (b) glDeleteBuffers(1, &b);
+            if (s) glDeleteBuffers(1, &s);
          });
       }
    }
 
    void line_batch_t::add_segment(const glm::vec3 &a, const glm::vec3 &b,
                                   const color_t &c, float weight, int mindex, int tunit) {
-      add_polyline({ a, b }, c, weight, mindex, tunit);
+      // Standalone segment with a single color/width for both endpoints.
+      add_segment(a, b, c, c, weight, weight, mindex, tunit);
    }
 
-   void line_batch_t::add_polyline(const std::vector<glm::vec3> &points,
-                                   const color_t &c, float weight, int mindex, int tunit) {
-      if (points.size() < 2) {
-         return;
-      }
-
-      // Emit two vertices per point (one per side) as a triangle strip. Each
-      // vertex carries its neighbours so the vertex shader can compute the
-      // miter. The strip is drawn with GL_TRIANGLE_STRIP, so the vertices must
-      // be in the order L0, R0, L1, R1, ... The side sign alternates so the
-      // strip winds consistently.
-      int start = static_cast<int>(vertices.size());
-      for (size_t i = 0; i < points.size(); ++i) {
-         const glm::vec3 &p = points[i];
-         const glm::vec3 &prev = (i == 0) ? p : points[i - 1];
-         const glm::vec3 &next = (i + 1 == points.size()) ? p : points[i + 1];
-         vertices.push_back({ p, prev, next, c, weight, mindex, tunit, -1.0f });
-         vertices.push_back({ p, prev, next, c, weight, mindex, tunit, +1.0f });
-      }
-      // Record this polyline as its own strip so it is drawn independently of
-      // any other segments/polylines in the batch.
-      strips.push_back({ start, static_cast<int>(vertices.size()) - start });
+   void line_batch_t::add_segment(const glm::vec3 &a, const glm::vec3 &b,
+                                  const color_t &ca, const color_t &cb,
+                                  float weight_a, float weight_b,
+                                  int mindex, int tunit) {
+      // Standalone segment: carries its endpoints directly and uses the
+      // segment path (butt caps at both ends).
+      segment_instances.push_back({ a, b, ca, cb, weight_a, weight_b, mindex, tunit });
       needs_upload = true;
    }
 
    void line_batch_t::clear() {
-      vertices.clear();
-      strips.clear();
+      segment_instances.clear();
       needs_upload = true;
    }
 
    void line_batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
                              const std::vector<glm::mat4> &transforms,
                              int viewport_w, int viewport_h) {
-      if (vertices.empty()) {
+      if (segment_instances.empty()) {
          return;
       }
 
-      // Serialize with the previous frame so the dirty flag and the vertex
+      // Serialize with the previous frame so the dirty flag and the instance
       // snapshot below are safe.
       renderThread.wait_until_nothing_in_flight();
 
@@ -1237,7 +1337,8 @@ void main() {
       needs_upload = false;
 
       renderThread.enqueue([this, &fb, &scene, &shader, transforms,
-                            upload, verts = vertices, strips = strips,
+                            upload,
+                            seg_insts = segment_instances,
                             viewport_w, viewport_h]() mutable {
          fb.bind();
          shader.bind();
@@ -1249,46 +1350,228 @@ void main() {
          glDisable(GL_DEPTH_TEST);
          glDepthMask(GL_FALSE);
 
-         Position = shader.get_attribute("position");
-         Prev = shader.get_attribute("prev");
-         Next = shader.get_attribute("next");
-         Color = shader.get_attribute("color");
-         Weight = shader.get_attribute("weight");
-         MIndex = shader.get_attribute("mindex");
-         TUnit = shader.get_attribute("tunit");
-         Side = shader.get_attribute("side");
+         SegMmatrix = shader.get_uniform("Mmatrix");
+         SegViewport = shader.get_uniform("viewport");
+
+         if (!vao) {
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(1, &segment_vbo);
+            // Attribute locations only need to be set up once: the shader is
+            // fixed. The unit quad is derived from gl_VertexID in the shader,
+            // so there is no quad VBO or quadPos attribute.
+            SegStart = shader.get_attribute("lineStart");
+            SegEnd = shader.get_attribute("lineEnd");
+            SegColor = shader.get_attribute("colorStart");
+            SegColorEnd = shader.get_attribute("colorEnd");
+            SegWeight = shader.get_attribute("weightStart");
+            SegWeightEnd = shader.get_attribute("weightEnd");
+            SegMIndex = shader.get_attribute("mindex");
+            SegTUnit = shader.get_attribute("tunit");
+         }
+
+         glBindVertexArray(vao);
+
+         SegMmatrix.set(transforms);
+         SegViewport.set(glm::vec2(viewport_w, viewport_h));
+
+         glBindBuffer(GL_ARRAY_BUFFER, segment_vbo);
+         if (upload) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         seg_insts.size() * sizeof(segment_instance_t),
+                         seg_insts.data(), GL_STREAM_DRAW);
+         }
+         SegStart.bind_vec3(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, start));
+         SegStart.set_divisor(1);
+         SegEnd.bind_vec3(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, end));
+         SegEnd.set_divisor(1);
+         SegColor.bind_vec4(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, fill_start));
+         SegColor.set_divisor(1);
+         SegColorEnd.bind_vec4(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, fill_end));
+         SegColorEnd.set_divisor(1);
+         SegWeight.bind_float(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, weight_start));
+         SegWeight.set_divisor(1);
+         SegWeightEnd.bind_float(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, weight_end));
+         SegWeightEnd.set_divisor(1);
+         SegMIndex.bind_int(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, mindex));
+         SegMIndex.set_divisor(1);
+         SegTUnit.bind_int(sizeof(segment_instance_t), (void*)offsetof(segment_instance_t, tunit));
+         SegTUnit.set_divisor(1);
+
+         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(seg_insts.size()));
+
+         glBindVertexArray(0);
+      });
+   }
+
+   // ---------------------------------------------------------------------
+   // polyline_batch_t: connected polylines (sliding window + miter joins).
+   // ---------------------------------------------------------------------
+
+   polyline_batch_t::polyline_batch_t() = default;
+
+   polyline_batch_t::~polyline_batch_t() {
+      if (vao || point_vbo) {
+         GLuint v = vao, p = point_vbo;
+         renderThread.enqueue([v, p] {
+            if (v) glDeleteVertexArrays(1, &v);
+            if (p) glDeleteBuffers(1, &p);
+         });
+      }
+   }
+
+   void polyline_batch_t::add_polyline(const std::vector<glm::vec3> &pts,
+                                       const color_t &c, float weight, int mindex, int tunit) {
+      // Single color/width for every point: forward to the per-point overload.
+      std::vector<color_t> colors(pts.size(), c);
+      std::vector<float> weights(pts.size(), weight);
+      add_polyline(pts, colors, weights, mindex, tunit);
+   }
+
+   void polyline_batch_t::add_polyline(const std::vector<glm::vec3> &pts,
+                                       const std::vector<color_t> &colors,
+                                       const std::vector<float> &weights,
+                                       int mindex, int tunit) {
+      if (pts.size() < 2) {
+         return;
+      }
+      if (colors.size() != pts.size() || weights.size() != pts.size()) {
+         return;
+      }
+      // Store the points once with a pad at each end: [pad, p0, ..., pn-1,
+      // pad] where the front pad equals p0 and the back pad equals pn-1. Color
+      // and weight are stored alongside each point and read with the same
+      // sliding 4-wide window as position, so the color/weight at a join is
+      // shared by both adjacent windows. One window instance is emitted per
+      // window position (including the degenerate boundary windows, which the
+      // shader skips).
+      const size_t n = pts.size();
+      auto push_point = [&](size_t i) {
+         points.push_back({ pts[i], colors[i], weights[i], mindex, tunit });
+      };
+      push_point(0);                          // front pad == p0
+      for (size_t i = 0; i < n; ++i) {
+         push_point(i);
+      }
+      push_point(n - 1);                      // back pad == pn-1
+      needs_upload = true;
+   }
+
+   void polyline_batch_t::clear() {
+      points.clear();
+      needs_upload = true;
+   }
+
+   void polyline_batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                                 const std::vector<glm::mat4> &transforms,
+                                 int viewport_w, int viewport_h) {
+      if (points.size() < 4) {
+         return;
+      }
+
+      // Serialize with the previous frame so the dirty flag and the point
+      // snapshot below are safe.
+      renderThread.wait_until_nothing_in_flight();
+
+      bool upload = needs_upload;
+      needs_upload = false;
+
+      renderThread.enqueue([this, &fb, &scene, &shader, transforms,
+                            upload,
+                            pts = points,
+                            viewport_w, viewport_h]() mutable {
+         fb.bind();
+         shader.bind();
+         scene.setup(shader);
+         scene.set();
+
+         // Lines are a 2D screen-space overlay: disable depth so they are not
+         // rejected against geometry already drawn at the same depth.
+         glDisable(GL_DEPTH_TEST);
+         glDepthMask(GL_FALSE);
+
          Mmatrix = shader.get_uniform("Mmatrix");
          Viewport = shader.get_uniform("viewport");
 
          if (!vao) {
             glGenVertexArrays(1, &vao);
-            glGenBuffers(1, &vbo);
+            glGenBuffers(1, &point_vbo);
+            // Attribute locations only need to be set up once: the shader is
+            // fixed. The unit quad is derived from gl_VertexID in the shader,
+            // so there is no quad VBO or quadPos attribute.
+            LinePrev = shader.get_attribute("linePrev");
+            LineStart = shader.get_attribute("lineStart");
+            LineEnd = shader.get_attribute("lineEnd");
+            LineNext = shader.get_attribute("lineNext");
+            ColorPrev = shader.get_attribute("colorPrev");
+            ColorStart = shader.get_attribute("colorStart");
+            ColorEnd = shader.get_attribute("colorEnd");
+            ColorNext = shader.get_attribute("colorNext");
+            WeightPrev = shader.get_attribute("weightPrev");
+            WeightStart = shader.get_attribute("weightStart");
+            WeightEnd = shader.get_attribute("weightEnd");
+            WeightNext = shader.get_attribute("weightNext");
+            MIndex = shader.get_attribute("mindex");
+            TUnit = shader.get_attribute("tunit");
          }
 
          glBindVertexArray(vao);
-         glBindBuffer(GL_ARRAY_BUFFER, vbo);
-         if (upload) {
-            glBufferData(GL_ARRAY_BUFFER,
-                         verts.size() * sizeof(line_vertex_t),
-                         verts.data(), GL_STREAM_DRAW);
-         }
-         Position.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, position));
-         Prev.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, prev));
-         Next.bind_vec3(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, next));
-         Color.bind_vec4(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, fill));
-         Weight.bind_float(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, weight));
-         MIndex.bind_int(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, mindex));
-         TUnit.bind_int(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, tunit));
-         Side.bind_float(sizeof(line_vertex_t), (void*)offsetof(line_vertex_t, side));
 
          Mmatrix.set(transforms);
          Viewport.set(glm::vec2(viewport_w, viewport_h));
 
-         // Draw each polyline as its own triangle strip so independent
-         // segments/polylines are not stitched together.
-         for (const auto &s : strips) {
-            glDrawArrays(GL_TRIANGLE_STRIP, s.start, s.count);
+         // Shared point buffer (with pads). Every attribute reads the same VBO
+         // at offsets 0/1/2/3 * sizeof(polyline_point_t), stride
+         // sizeof(polyline_point_t), divisor 1, so instance i reads the 4-wide
+         // window points[i .. i+3]. Position, color and weight all use the same
+         // sliding window, so the color/weight at a join is shared by both
+         // adjacent windows.
+         glBindBuffer(GL_ARRAY_BUFFER, point_vbo);
+         if (upload) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         pts.size() * sizeof(polyline_point_t),
+                         pts.data(), GL_STREAM_DRAW);
          }
+         const std::size_t stride = sizeof(polyline_point_t);
+         auto pos_off = [](int k) { return (void*)(k * sizeof(polyline_point_t) + offsetof(polyline_point_t, position)); };
+         auto col_off = [](int k) { return (void*)(k * sizeof(polyline_point_t) + offsetof(polyline_point_t, fill)); };
+         auto wgt_off = [](int k) { return (void*)(k * sizeof(polyline_point_t) + offsetof(polyline_point_t, weight)); };
+
+         LinePrev.bind_vec3(stride, pos_off(0));
+         LinePrev.set_divisor(1);
+         LineStart.bind_vec3(stride, pos_off(1));
+         LineStart.set_divisor(1);
+         LineEnd.bind_vec3(stride, pos_off(2));
+         LineEnd.set_divisor(1);
+         LineNext.bind_vec3(stride, pos_off(3));
+         LineNext.set_divisor(1);
+
+         ColorPrev.bind_vec4(stride, col_off(0));
+         ColorPrev.set_divisor(1);
+         ColorStart.bind_vec4(stride, col_off(1));
+         ColorStart.set_divisor(1);
+         ColorEnd.bind_vec4(stride, col_off(2));
+         ColorEnd.set_divisor(1);
+         ColorNext.bind_vec4(stride, col_off(3));
+         ColorNext.set_divisor(1);
+
+         WeightPrev.bind_float(stride, wgt_off(0));
+         WeightPrev.set_divisor(1);
+         WeightStart.bind_float(stride, wgt_off(1));
+         WeightStart.set_divisor(1);
+         WeightEnd.bind_float(stride, wgt_off(2));
+         WeightEnd.set_divisor(1);
+         WeightNext.bind_float(stride, wgt_off(3));
+         WeightNext.set_divisor(1);
+
+         // mindex/tunit are per-point; read them from the window's start point
+         // (offset 1) so they stay consistent with the segment being drawn.
+         MIndex.bind_int(stride, (void*)(1 * sizeof(polyline_point_t) + offsetof(polyline_point_t, mindex)));
+         MIndex.set_divisor(1);
+         TUnit.bind_int(stride, (void*)(1 * sizeof(polyline_point_t) + offsetof(polyline_point_t, tunit)));
+         TUnit.set_divisor(1);
+
+         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(pts.size() - 3));
+
          glBindVertexArray(0);
       });
    }
@@ -1358,6 +1641,12 @@ void main() {
       if ( id != -1 ) {
          glVertexAttribPointer( id, 1, GL_FLOAT, GL_FALSE, stride, (void*)offset );
          glEnableVertexAttribArray(id);
+      }
+   }
+
+   void attribute_t::set_divisor(GLuint divisor) {
+      if ( id != -1 ) {
+         glVertexAttribDivisor(id, divisor);
       }
    }
 

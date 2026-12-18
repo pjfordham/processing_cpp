@@ -29,6 +29,9 @@ namespace gl {
       void bind_vec4(std::size_t stride, void *offset);
       void bind_int(std::size_t stride, void *offset);
       void bind_float(std::size_t stride, void *offset);
+      // Set the instancing divisor for this attribute (0 = per-vertex,
+      // 1 = per-instance). No-op if the attribute is not active.
+      void set_divisor(GLuint divisor);
    };
 
    class uniform_t {
@@ -93,6 +96,15 @@ namespace gl {
       void set(const char *id, int v1, int v2);
       void set(const char *id, int v1, int v2, int v3, int v4);
 
+      // A minimal flat fragment shader that outputs the interpolated vertex
+      // color. Shared by the line renderer and tests so there is a single
+      // definition.
+      static const char *flat_fragment_shader_source();
+
+      // A minimal flat vertex shader that transforms position by
+      // PVmatrix * Mmatrix[mindex] and passes the vertex color through as
+      // vColor. Shared by tests so there is a single definition.
+      static const char *flat_vertex_shader_source();
    };
 
 } // namespace gl
