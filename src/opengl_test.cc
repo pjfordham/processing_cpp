@@ -168,6 +168,9 @@ int main() {
       gl::polyline_batch_t polylines;
       gl::shader_t polyline_shader(gl::polyline_batch_t::vertex_shader_source(),
                                    gl::polyline_batch_t::fragment_shader_source());
+      gl::point_batch_t points;
+      gl::shader_t point_shader(gl::point_batch_t::vertex_shader_source(),
+                                gl::point_batch_t::fragment_shader_source());
 
       // The second triangle is rebuilt every frame with rotated vertices, so
       // it is a transient batch: it is created fresh each frame, uploaded
@@ -287,6 +290,29 @@ int main() {
             polylines.add_polyline(zig, zig_colors, zig_weights, 0);
             std::vector<glm::mat4> polyline_transforms = { polyline_transform };
             polylines.render(fb, scene, polyline_shader, polyline_transforms, 640, 480);
+         }
+
+         // A handful of points orbiting in a circle. Rebuilt every frame so
+         // they move; each point is snapped to a pixel center by the point
+         // shader so it covers exactly one pixel.
+         points.clear();
+         {
+            glm::mat4 point_transform = glm::mat4(1.0f);
+            const int count = 12;
+            const float radius = 0.6f;
+            for (int i = 0; i < count; ++i) {
+               float a = angle + i * (TEST_TWO_PI / count);
+               glm::vec3 p = { std::cos(a) * radius, std::sin(a) * radius, 0.0f };
+               // Cycle the color around the circle so the points are distinct.
+               glm::vec4 c = {
+                  0.5f + 0.5f * std::cos(a),
+                  0.5f + 0.5f * std::cos(a + TEST_TWO_PI / 3.0f),
+                  0.5f + 0.5f * std::cos(a + 2.0f * TEST_TWO_PI / 3.0f),
+                  1.0f };
+               points.add_point(p, c, 0);
+            }
+            std::vector<glm::mat4> point_transforms = { point_transform };
+            points.render(fb, scene, point_shader, point_transforms, 640, 480);
          }
 
          // Present: blit the offscreen color buffer to the window, then swap.

@@ -406,6 +406,72 @@ namespace gl {
        int tunit;            // texture slot (unused for now)
     };
 
+    // Per-instance data for the point path. A point is a single world-space
+    // position with a color; the point shader snaps it to a pixel center and
+    // expands a 1x1 pixel quad so it covers exactly one pixel.
+    struct point_instance_t {
+       glm::vec3 position;   // world-space point
+       color_t fill;         // color of the point
+       int mindex;           // transform slot
+       int tunit;            // texture slot (unused for now)
+    };
+
+    // Batch of screen-space points. Owns its own VAO/VBOs and shader. Kept
+    // separate from line_batch_t/polyline_batch_t so the point shader can
+    // snap to pixel centers without any segment/miter logic. Each instance is
+    // a single point; the vertex shader derives the unit quad from
+    // gl_VertexID, snaps the projected position to the nearest pixel center
+    // (pixel centers are at n + 0.5), and expands by 0.5 pixels in each
+    // direction so the quad covers exactly that one pixel.
+    class point_batch_t {
+       attribute_t PointPos;
+       attribute_t PointColor;
+       attribute_t PointMIndex;
+       attribute_t PointTUnit;
+       uniform_t PointMmatrix;
+       uniform_t PointViewport;
+
+       GLuint vao = 0;
+       GLuint point_vbo = 0;
+
+       // Per-point instances.
+       std::vector<point_instance_t> point_instances;
+
+       bool needs_upload = true;
+
+    public:
+       point_batch_t();
+       ~point_batch_t();
+
+       point_batch_t(const point_batch_t&) = delete;
+       point_batch_t& operator=(const point_batch_t&) = delete;
+
+       // Append one point at the given world-space position. mindex selects
+       // the transform slot in the Mmatrix uniform array.
+       void add_point(const glm::vec3 &p, const color_t &c, int mindex, int tunit = -1);
+
+       void clear();
+
+       // Number of points.
+       size_t vertex_count() const {
+          return point_instances.size();
+       }
+
+       // Bind the framebuffer, shader and scene, upload any pending instances,
+       // set the transform/viewport uniforms and issue the instanced draw. All
+       // work is dispatched to the render thread. viewport is the framebuffer
+       // size in pixels.
+       void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                   const std::vector<glm::mat4> &transforms,
+                   int viewport_w, int viewport_h);
+
+       // The GLSL sources used by the point renderer. Exposed so tests can
+       // build a shader_t from the exact same sources instead of keeping a
+       // copy that can drift.
+       static const char *vertex_shader_source();
+       static const char *fragment_shader_source();
+    };
+
     // Batch of standalone screen-space line segments. Owns its own VAO/VBOs
     // and shader. Kept separate from batch_t so the triangle path is untouched,
     // and separate from polyline_batch_t so the segment shader never has to

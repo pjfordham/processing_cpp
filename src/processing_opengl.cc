@@ -1285,6 +1285,168 @@ void main() {
       return shader_t::flat_fragment_shader_source();
    }
 
+   // Point shader.
+   //
+   // A point is a zero-area primitive, so it cannot be drawn as a degenerate
+   // triangle: rasterization rules (top-left fill, pixel-center sampling) mean
+   // a zero-area triangle covers no pixels, and a triangle whose edges land on
+   // pixel boundaries is subject to rounding ambiguity. Instead we snap the
+   // projected position to the nearest pixel center (pixel centers are at
+   // n + 0.5) and expand a 1x1 pixel quad around it. Because the quad's edges
+   // land exactly on pixel boundaries, the top-left fill rule covers exactly
+   // one pixel center, so exactly one fragment is generated.
+   //
+   // The unit quad corner is derived from gl_VertexID (0..5) instead of a
+   // per-vertex attribute, matching the two triangles:
+   //   0:(0,0) 1:(1,0) 2:(1,1)  3:(0,0) 4:(1,1) 5:(0,1)
+   // The expansion is done in screen space so the point is always exactly one
+   // pixel regardless of projection/zoom.
+   static const char *pointVertexShader = R"glsl(
+#version 330
+in vec3 pointPos;
+in vec4 color;
+in int mindex;
+in int tunit;
+
+uniform mat4 PVmatrix;
+uniform mat4 Mmatrix[16];
+uniform vec2 viewport;
+
+out vec4 vColor;
+
+vec2 to_screen(vec4 clip) {
+   return (clip.xy / clip.w) * viewport * 0.5;
+}
+
+void main() {
+   int vid = gl_VertexID;
+   vec2 quadPos = vec2(
+      (vid == 1 || vid == 2 || vid == 4) ? 1.0 : 0.0,
+      (vid == 2 || vid == 4 || vid == 5) ? 1.0 : 0.0);
+
+   mat4 M = Mmatrix[mindex];
+   vec2 screenP = to_screen(PVmatrix * M * vec4(pointPos, 1.0));
+
+   // Snap to the nearest pixel center (pixel centers are at n + 0.5).
+   screenP = floor(screenP) + 0.5;
+
+   // Expand to a 1x1 pixel quad centered on that pixel center.
+   vec2 screenOut = screenP + (quadPos - 0.5);
+
+   // Convert the screen-space position back to clip space. to_screen already
+   // accounts for the Y-flip applied by the view matrix, so map straight back
+   // without flipping again.
+   vec2 ndc = screenOut / (viewport * 0.5);
+   gl_Position = vec4(ndc.x, ndc.y, 0.0, 1.0);
+
+   vColor = color;
+}
+)glsl";
+
+   const char *point_batch_t::vertex_shader_source() {
+      return pointVertexShader;
+   }
+
+   const char *point_batch_t::fragment_shader_source() {
+      return shader_t::flat_fragment_shader_source();
+   }
+
+   // ---------------------------------------------------------------------
+   // point_batch_t: screen-space points (pixel-center snap + 1x1 quad).
+   // ---------------------------------------------------------------------
+
+   point_batch_t::point_batch_t() = default;
+
+   point_batch_t::~point_batch_t() {
+      if (vao || point_vbo) {
+         GLuint v = vao, p = point_vbo;
+         renderThread.enqueue([v, p] {
+            if (v) glDeleteVertexArrays(1, &v);
+            if (p) glDeleteBuffers(1, &p);
+         });
+      }
+   }
+
+   void point_batch_t::add_point(const glm::vec3 &p, const color_t &c,
+                                 int mindex, int tunit) {
+      point_instances.push_back({ p, c, mindex, tunit });
+      needs_upload = true;
+   }
+
+   void point_batch_t::clear() {
+      point_instances.clear();
+      needs_upload = true;
+   }
+
+   void point_batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                              const std::vector<glm::mat4> &transforms,
+                              int viewport_w, int viewport_h) {
+      if (point_instances.empty()) {
+         return;
+      }
+
+      // Serialize with the previous frame so the dirty flag and the instance
+      // snapshot below are safe.
+      renderThread.wait_until_nothing_in_flight();
+
+      bool upload = needs_upload;
+      needs_upload = false;
+
+      renderThread.enqueue([this, &fb, &scene, &shader, transforms,
+                            upload,
+                            pts = point_instances,
+                            viewport_w, viewport_h]() mutable {
+         fb.bind();
+         shader.bind();
+         scene.setup(shader);
+         scene.set();
+
+         // Points are a 2D screen-space overlay: disable depth so they are not
+         // rejected against geometry already drawn at the same depth.
+         glDisable(GL_DEPTH_TEST);
+         glDepthMask(GL_FALSE);
+
+         PointMmatrix = shader.get_uniform("Mmatrix");
+         PointViewport = shader.get_uniform("viewport");
+
+         if (!vao) {
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(1, &point_vbo);
+            // Attribute locations only need to be set up once: the shader is
+            // fixed. The unit quad is derived from gl_VertexID in the shader,
+            // so there is no quad VBO or quadPos attribute.
+            PointPos = shader.get_attribute("pointPos");
+            PointColor = shader.get_attribute("color");
+            PointMIndex = shader.get_attribute("mindex");
+            PointTUnit = shader.get_attribute("tunit");
+         }
+
+         glBindVertexArray(vao);
+
+         PointMmatrix.set(transforms);
+         PointViewport.set(glm::vec2(viewport_w, viewport_h));
+
+         glBindBuffer(GL_ARRAY_BUFFER, point_vbo);
+         if (upload) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         pts.size() * sizeof(point_instance_t),
+                         pts.data(), GL_STREAM_DRAW);
+         }
+         PointPos.bind_vec3(sizeof(point_instance_t), (void*)offsetof(point_instance_t, position));
+         PointPos.set_divisor(1);
+         PointColor.bind_vec4(sizeof(point_instance_t), (void*)offsetof(point_instance_t, fill));
+         PointColor.set_divisor(1);
+         PointMIndex.bind_int(sizeof(point_instance_t), (void*)offsetof(point_instance_t, mindex));
+         PointMIndex.set_divisor(1);
+         PointTUnit.bind_int(sizeof(point_instance_t), (void*)offsetof(point_instance_t, tunit));
+         PointTUnit.set_divisor(1);
+
+         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(pts.size()));
+
+         glBindVertexArray(0);
+      });
+   }
+
    // ---------------------------------------------------------------------
    // line_batch_t: standalone segments (direct endpoints + butt caps).
    // ---------------------------------------------------------------------
