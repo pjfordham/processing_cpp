@@ -142,8 +142,41 @@ namespace gl {
       int vao, start, size;
    };
 
+   // Abstract base for anything that can be drawn as part of a frame. Each
+   // concrete batch type (batch_t, line_batch_t, polyline_batch_t,
+   // point_batch_t) implements render() to bind the framebuffer, shader and
+   // scene, upload any pending data, set its uniforms and issue its draw. This
+   // lets frame_t hold a single ordered list of mixed batch types and draw them
+   // in insertion order without knowing about each type.
+   class drawable_t {
+   public:
+      virtual ~drawable_t() = default;
 
-   class batch_t : public std::enable_shared_from_this<batch_t> {
+      // Bind the framebuffer, shader and scene, upload any pending data, set
+      // the transform/viewport uniforms and issue the draw. All GL work is
+      // dispatched to the render thread. viewport is the framebuffer size in
+      // pixels.
+      virtual void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                          const std::vector<glm::mat4> &transforms,
+                          int viewport_w, int viewport_h) = 0;
+
+      // Hoistable per-(shader, scene, drawable) setup for the sub-batch draw
+      // path. frame_t::render calls this only when the shader or drawable
+      // changes between consecutive sub-batches, so the setup is done once per
+      // run. The framebuffer is already bound by the caller. Default no-op so
+      // the line/polyline/point batches don't need to implement it.
+      virtual void prepare(framebuffer_t &fb, scene_t &scene, const shader_t &shader) {}
+
+      // Per-draw part of the sub-batch path: draw one VAO's index range with a
+      // single transform and texture. Default no-op.
+      virtual void draw_sub_batch(int vao, int index, int index_count,
+                                  const glm::mat4 &transform,
+                                  gl::texture_t_ptr texture,
+                                  bool uses_textures, bool uses_circles) {}
+   };
+
+
+   class batch_t : public std::enable_shared_from_this<batch_t>, public drawable_t {
       attribute_t Position;
       attribute_t Normal;
       attribute_t Color;
@@ -371,6 +404,46 @@ namespace gl {
       // invalidated and must not be used afterwards.
       void rollback(const checkpoint_t &token);
 
+      // drawable_t: run the full per-batch setup/bind/load/draw sequence in the
+      // same order frame_t::render used to do inline. The transform list is the
+      // flat list of transforms for the legacy VAOs; shared VAOs use their own
+      // slots. Textures are taken from the batch's own texture slots (shared)
+      // or the flat list supplied via set_textures() (legacy).
+      void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                  const std::vector<glm::mat4> &transforms,
+                  int viewport_w, int viewport_h) override;
+
+      // drawable_t: hoistable setup for the sub-batch path. Runs the same
+      // shader/scene/batch setup that frame_t::render used to hoist inline,
+      // and records whether the scene has lights so draw_sub_batch() can pass
+      // it to drawVAO(). The framebuffer is already bound by the caller.
+      void prepare(framebuffer_t &fb, scene_t &scene, const shader_t &shader) override;
+
+      // drawable_t: draw one VAO's index range with a single transform and
+      // texture. Binds the VAO and calls drawVAO().
+      void draw_sub_batch(int vao, int index, int index_count,
+                          const glm::mat4 &transform,
+                          gl::texture_t_ptr texture,
+                          bool uses_textures, bool uses_circles) override;
+
+      // Flat texture list for legacy (non-shared) VAOs. The caller populates
+      // this via set_textures() before frame.add(); batch_t::render() passes it
+      // to draw(). Shared VAOs read their own texture_slots instead.
+      void set_textures(std::vector<gl::texture_t_ptr> t) {
+         textures = std::move(t);
+      }
+
+      // Flags that used to be passed to frame_t::add(). The caller sets them
+      // before frame.add(); batch_t::render() forwards them to draw() so the
+      // texture/circle handling is unchanged.
+      void set_uses_textures(bool v) { uses_textures = v; }
+      void set_uses_circles(bool v) { uses_circles = v; }
+
+  private:
+      std::vector<gl::texture_t_ptr> textures;
+      // Recorded by prepare() from scene.anyLights() so draw_sub_batch() can
+      // pass it to drawVAO() without re-querying the scene.
+      bool sub_batch_uses_lights = false;
   };
 
 
@@ -423,7 +496,7 @@ namespace gl {
     // gl_VertexID, snaps the projected position to the nearest pixel center
     // (pixel centers are at n + 0.5), and expands by 0.5 pixels in each
     // direction so the quad covers exactly that one pixel.
-    class point_batch_t {
+    class point_batch_t : public drawable_t {
        attribute_t PointPos;
        attribute_t PointColor;
        attribute_t PointMIndex;
@@ -463,7 +536,7 @@ namespace gl {
        // size in pixels.
        void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
                    const std::vector<glm::mat4> &transforms,
-                   int viewport_w, int viewport_h);
+                   int viewport_w, int viewport_h) override;
 
        // The GLSL sources used by the point renderer. Exposed so tests can
        // build a shader_t from the exact same sources instead of keeping a
@@ -480,7 +553,7 @@ namespace gl {
     // Each instance carries its endpoints directly in segment_instance_t and
     // the segment shader expands a quad perpendicular to end - start with butt
     // caps at both ends. No miter logic, no degenerate-window handling.
-    class line_batch_t {
+    class line_batch_t : public drawable_t {
        attribute_t SegStart;
        attribute_t SegEnd;
        attribute_t SegColor;
@@ -537,7 +610,7 @@ namespace gl {
        // size in pixels.
        void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
                    const std::vector<glm::mat4> &transforms,
-                   int viewport_w, int viewport_h);
+                   int viewport_w, int viewport_h) override;
 
        // The GLSL sources used by the standalone segment renderer. Exposed so
        // tests can build a shader_t from the exact same sources instead of
@@ -558,7 +631,7 @@ namespace gl {
     // including the degenerate boundary windows, which the vertex shader
     // collapses off-screen. Interior vertices get miter joins; the two ends get
     // butt caps.
-    class polyline_batch_t {
+    class polyline_batch_t : public drawable_t {
        attribute_t LinePrev;
        attribute_t LineStart;
        attribute_t LineEnd;
@@ -627,7 +700,7 @@ namespace gl {
        // size in pixels.
        void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
                    const std::vector<glm::mat4> &transforms,
-                   int viewport_w, int viewport_h);
+                   int viewport_w, int viewport_h) override;
 
        // The GLSL sources used by the polyline renderer. Exposed so tests can
        // build a shader_t from the exact same sources instead of keeping a copy
@@ -637,13 +710,15 @@ namespace gl {
     };
 
     class frame_t {
+      // A single drawable in the frame's ordered draw list. The drawable is
+      // polymorphic (batch_t, line_batch_t, polyline_batch_t, point_batch_t),
+      // so the frame can hold mixed batch types in one ordered list and draw
+      // them in insertion order.
       struct geometry_t {
-         batch_t_ptr batch;
+         std::shared_ptr<drawable_t> drawable;
          std::vector<glm::mat4> transforms;
-         std::vector<gl::texture_t_ptr> textures;
          scene_t scene;
          const shader_t &shader;
-         bool uses_textures, uses_circles;
       };
 
       // A single sub-batch draw. Unlike geometry_t, which draws a whole batch,
@@ -651,7 +726,7 @@ namespace gl {
       // and texture. Accumulated here so all drawing goes through a single
       // render-thread task in render().
       struct sub_batch_geometry_t {
-         batch_t_ptr batch;
+         std::shared_ptr<drawable_t> drawable;
          int vao;
          int index;
          int index_count;
@@ -669,7 +744,11 @@ namespace gl {
 
    public:
       void background(color_t b);
-      void add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles);
+      // Add a drawable to the frame's ordered draw list. The drawable is drawn
+      // in insertion order with the given transforms and scene. `shader` must
+      // outlive the frame (it is stored by reference, matching the existing
+      // behavior).
+      void add(std::shared_ptr<drawable_t> d, std::vector<glm::mat4> &&transforms, scene_t sc, const shader_t &sh);
       // Accumulate a single sub-batch draw. The sub-batch's vertices reference
       // transform/texture slot indices assigned during the group flatten, so
       // the caller must supply the full accumulated transform/texture lists

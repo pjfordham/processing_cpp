@@ -170,7 +170,11 @@ public:
       // is rendered on top of it at endDraw().
       blitPixels();
       if ( batch->size() > 0 ) {
-         frame.add( batch, std::move(batch_transforms), std::move(batch_textures), scene, getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader(), batch_uses_textures, batch_uses_circles );
+         batch->set_textures(std::move(batch_textures));
+         batch->set_uses_textures(batch_uses_textures);
+         batch->set_uses_circles(batch_uses_circles);
+         frame.add( batch, std::move(batch_transforms), scene,
+                    getBestShader(*batch, batch_uses_textures, batch_uses_circles).getShader() );
          batch_transforms.clear();
          batch_textures.clear();
          batch_uses_textures = false;
@@ -953,9 +957,11 @@ public:
          m.reserve(65536);
          textures.reserve(65536);
          pshape.accumulateTransformsAndTextures(t.glm_data(), m, textures, uses_textures, uses_circles);
-         frame.add( local, std::move(m), std::move(textures), scene,
-                    getBestShader(*local, uses_textures, uses_circles).getShader(),
-                    uses_textures, uses_circles );
+         local->set_textures(std::move(textures));
+         local->set_uses_textures(uses_textures);
+         local->set_uses_circles(uses_circles);
+         frame.add( local, std::move(m), scene,
+                    getBestShader(*local, uses_textures, uses_circles).getShader() );
      } else if (auto local = pshape.getCompiledParentBatch( style )) {
          // Maybe not the right style?
          flush();

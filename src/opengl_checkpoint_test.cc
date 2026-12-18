@@ -223,8 +223,10 @@ int main() {
 
       gl::frame_t frame;
       frame.background({0.1f, 0.1f, 0.1f, 1.0f});
-      frame.add(batch, std::move(transforms), std::move(textures),
-                scene, shader, false, false);
+      batch->set_textures(std::move(textures));
+      batch->set_uses_textures(false);
+      batch->set_uses_circles(false);
+      frame.add(batch, std::move(transforms), scene, shader);
 
       // Render once. If the batch state is inconsistent this will abort.
       frame.render(fb);
@@ -246,8 +248,10 @@ int main() {
       };
       gl::frame_t frame2;
       frame2.background({0.1f, 0.1f, 0.1f, 1.0f});
-      frame2.add(batch, std::move(transforms2), std::move(textures2),
-                 scene, shader, false, false);
+      batch->set_textures(std::move(textures2));
+      batch->set_uses_textures(false);
+      batch->set_uses_circles(false);
+      frame2.add(batch, std::move(transforms2), scene, shader);
       frame2.render(fb);
       renderThread.wait_until_nothing_in_flight();
       check(true, "batch renders after adding new geometry post-rollback");

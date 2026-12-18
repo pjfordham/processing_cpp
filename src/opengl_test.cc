@@ -226,8 +226,10 @@ int main() {
 
          gl::frame_t frame;
          frame.background({0.1f, 0.1f, 0.1f, 1.0f});
-         frame.add(batch, std::move(transforms), std::move(textures),
-                   scene, shader, false, false);
+         batch->set_textures(std::move(textures));
+         batch->set_uses_textures(false);
+         batch->set_uses_circles(false);
+         frame.add(batch, std::move(transforms), scene, shader);
 
          // The transient triangle has its own single transform/texture slot.
          // Its vertices are already rotated about the origin, so the transform
@@ -235,8 +237,10 @@ int main() {
          glm::mat4 transient_transform = glm::translate(glm::mat4(1.0f), tri_center);
          std::vector<glm::mat4> transient_transforms = { transient_transform };
          std::vector<gl::texture_t_ptr> transient_textures = { gl::texture_t::blank() };
-         frame.add(transient_batch, std::move(transient_transforms),
-                   std::move(transient_textures), scene, shader, false, false);
+         transient_batch->set_textures(std::move(transient_textures));
+         transient_batch->set_uses_textures(false);
+         transient_batch->set_uses_circles(false);
+         frame.add(transient_batch, std::move(transient_transforms), scene, shader);
 
          frame.render(fb);
 

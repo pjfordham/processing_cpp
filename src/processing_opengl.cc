@@ -603,8 +603,8 @@ namespace gl {
       background_ = b;
    }
 
-   void frame_t::add(batch_t_ptr b, std::vector<glm::mat4> &&transforms, std::vector<gl::texture_t_ptr> &&textures, scene_t sc, const shader_t &sh, bool uses_textures, bool uses_circles) {
-      geometries.emplace_back(b, std::move(transforms), std::move(textures), sc, sh, uses_textures, uses_circles);
+   void frame_t::add(std::shared_ptr<drawable_t> d, std::vector<glm::mat4> &&transforms, scene_t sc, const shader_t &sh) {
+      geometries.emplace_back(std::move(d), std::move(transforms), sc, sh);
    }
 
    void frame_t::add_sub_batch(batch_t_ptr b, int vao, int index, int index_count,
@@ -630,7 +630,9 @@ namespace gl {
 
       // Consider moving this into the enqueue below.
       for (auto &g : geometries) {
-         g.batch->reload();
+         if (auto *b = dynamic_cast<batch_t *>(g.drawable.get())) {
+            b->reload();
+         }
       }
 
       renderThread.enqueue( [c=c,&fb, background_=background_,
@@ -640,20 +642,10 @@ namespace gl {
             fb.clear(background_.r, background_.g, background_.b, background_.a);
          }
          for (auto &g : geo) {
-            // Add flat shader optimization
-            g.shader.bind();
-
-            uniform_t uSampler = g.shader.get_uniform("texture");
-            uSampler.set( std::vector<int>{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15} );
-
-            g.scene.setup( g.shader );
-            g.batch->setup( g.shader );
-
-            g.shader.set_uniforms();
-            g.scene.set();
-            g.batch->bind();
-            g.batch->_load();
-            g.batch->draw( g.transforms, g.textures, g.uses_textures, g.uses_circles, g.scene.anyLights() );
+            // Each drawable runs its own setup/bind/load/draw sequence. The
+            // drawables are drawn in insertion order, so blending and depth
+            // behave as before.
+            g.drawable->render(fb, g.scene, g.shader, g.transforms, 0, 0);
             // Do NOT clear the batch here. A batch may be a PShape's cached
             // batch, which the shape reuses across frames; clearing it would
             // destroy the VAOs and leave the shape's sub-batches dangling.
@@ -671,35 +663,28 @@ namespace gl {
          // case where the scene could differ (the caller passes the same scene
          // object for all sub-batches of a given PGraphicsImpl).
          const shader_t *last_shader = nullptr;
-         batch_t *last_batch = nullptr;
+         drawable_t *last_drawable = nullptr;
          for (auto &g : sub_geo) {
-            if (&g.shader != last_shader || g.batch.get() != last_batch) {
-               g.shader.bind();
-               g.shader.set_uniforms();
-
-               g.scene.setup( g.shader );
-               g.scene.set();
-
-               g.batch->setup( g.shader );
-
+            if (&g.shader != last_shader || g.drawable.get() != last_drawable) {
+               g.drawable->prepare(fb, g.scene, g.shader);
                last_shader = &g.shader;
-               last_batch = g.batch.get();
+               last_drawable = g.drawable.get();
             }
-            // Bind only the VAO this sub-batch belongs to.
-            g.batch->bind( g.vao );
-
             // Draw only this sub-batch's index range, with the full
             // accumulated transform/texture slot lists so the shader's
             // mindex/tunit lookups stay in range.
-            g.batch->drawVAO( g.vao, g.index, g.index_count, g.transform,
-                              g.texture, g.uses_textures, g.uses_circles,
-                              g.scene.anyLights() );
+            g.drawable->draw_sub_batch(g.vao, g.index, g.index_count, g.transform,
+                                       g.texture, g.uses_textures, g.uses_circles);
          }
       });
 
       int draw_calls = 0;
       for (const auto &g : geometries) {
-         draw_calls += static_cast<int>(g.batch->size());
+         if (auto *b = dynamic_cast<batch_t *>(g.drawable.get())) {
+            draw_calls += static_cast<int>(b->size());
+         } else {
+            draw_calls += 1;
+         }
       }
       draw_calls += static_cast<int>(sub_batch_geometries.size());
 
@@ -940,6 +925,57 @@ namespace gl {
          TexOffset.set(textureOffsets);
       }
       vao->gl.draw_range( index_offset, index_count );
+   }
+
+   void batch_t::prepare(framebuffer_t & /*fb*/, scene_t &scene, const shader_t &shader) {
+      // The framebuffer is already bound by frame_t::render. Run the same
+      // shader/scene/batch setup that frame_t::render used to hoist inline,
+      // in the same order.
+      shader.bind();
+      shader.set_uniforms();
+
+      scene.setup( shader );
+      scene.set();
+
+      batch_t::setup( shader );
+
+      // Record whether the scene has lights so draw_sub_batch() can pass it to
+      // drawVAO() without re-querying the scene.
+      sub_batch_uses_lights = scene.anyLights();
+   }
+
+   void batch_t::draw_sub_batch(int vao, int index, int index_count,
+                                const glm::mat4 &transform,
+                                gl::texture_t_ptr texture,
+                                bool uses_textures, bool uses_circles) {
+      // Bind only the VAO this sub-batch belongs to, then draw its index range.
+      bind( vao );
+      drawVAO( vao, index, index_count, transform, texture,
+               uses_textures, uses_circles, sub_batch_uses_lights );
+   }
+
+   void batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                        const std::vector<glm::mat4> &transforms,
+                        int /*viewport_w*/, int /*viewport_h*/) {
+      // Run the full per-batch sequence that frame_t::render used to do inline,
+      // in the same order: bind the framebuffer, shader and scene, set up the
+      // batch's attributes and uniforms, upload any pending data, then draw.
+      // The legacy VAOs consume the flat transform list; shared VAOs use their
+      // own slots.
+      fb.bind();
+      shader.bind();
+
+      uniform_t uSampler = shader.get_uniform("texture");
+      uSampler.set( std::vector<int>{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15} );
+
+      scene.setup( shader );
+      batch_t::setup( shader );
+
+      shader.set_uniforms();
+      scene.set();
+      bind();
+      _load();
+      draw( transforms, textures, uses_textures, uses_circles, scene.anyLights() );
    }
 
    void batch_t::draw(const std::vector<glm::mat4> &transforms, const std::vector<gl::texture_t_ptr> &textures, bool uses_textures, bool uses_circles, bool uses_lights ) {
