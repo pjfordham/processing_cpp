@@ -365,6 +365,150 @@ namespace gl {
       ~VAO_t();
    };
 
+   class flat_VAO_t {
+   public:
+      class GL {
+         GLuint vao = 0;
+         GLuint indexId = 0;
+         GLuint vertexId = 0;
+         bool attributes_bound = false;
+         // CPU-side staging buffers. Every CPU->GPU upload first copies the
+         // source data into one of these, so the GL call never reads the
+         // caller's (possibly concurrently-mutated) vector directly.
+         std::vector<flat_vertex_t> vertex_staging;
+         std::vector<unsigned short> index_staging;
+
+      public:
+         void init() {
+            DEBUG_METHOD();
+            attributes_bound = false;
+            gl_object_set_t s = acquire_gl_objects();
+            vao = s.vao;
+            indexId = s.indexId;
+            vertexId = s.vertexId;
+         }
+
+         void bind_vao() const {
+            DEBUG_METHOD();
+            glBindVertexArray(vao);
+         }
+
+         void bind_buffers() const {
+            DEBUG_METHOD();
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
+            glBindBuffer(GL_ARRAY_BUFFER, vertexId);
+         }
+
+         void bind_attributes( attribute_t Position, attribute_t Color,
+               attribute_t MIndex ) {
+            DEBUG_METHOD();
+            if (!attributes_bound) {
+               bind_vao();
+               bind_buffers();
+               Position.bind_vec3( sizeof(flat_vertex_t), (void*)offsetof(flat_vertex_t,position) );
+               Color.bind_vec4( sizeof(flat_vertex_t), (void*)offsetof(flat_vertex_t,fill));
+               MIndex.bind_int( sizeof(flat_vertex_t), (void*)offsetof(flat_vertex_t,mindex));
+               attributes_bound = true;
+               glBindVertexArray(0);
+            }
+         }
+
+         void load_vertex_range(const std::vector<flat_vertex_t> &vertices, int start, int size) {
+            DEBUG_METHOD();
+            vertex_staging.assign(vertices.begin() + start, vertices.begin() + start + size);
+            bind_buffers();
+            glBufferSubData(
+               GL_ARRAY_BUFFER,
+               start * sizeof(flat_vertex_t),
+               size  * sizeof(flat_vertex_t),
+               vertex_staging.data()
+               );
+         }
+
+         void load_index_range(const std::vector<unsigned short> &indices, int start, int size) {
+            DEBUG_METHOD();
+            index_staging.assign(indices.begin() + start, indices.begin() + start + size);
+            bind_buffers();
+            glBufferSubData(
+               GL_ELEMENT_ARRAY_BUFFER,
+               start * sizeof(unsigned short),
+               size  * sizeof(unsigned short),
+               index_staging.data()
+               );
+         }
+
+         void load(const std::vector<flat_vertex_t> &vertices, const std::vector<unsigned short> &indices,
+                   bool direct) {
+            DEBUG_METHOD();
+            const flat_vertex_t *vdata;
+            const unsigned short *idata;
+            if (direct) {
+               vdata = vertices.data();
+               idata = indices.data();
+            } else {
+               vertex_staging.assign(vertices.begin(), vertices.end());
+               index_staging.assign(indices.begin(), indices.end());
+               vdata = vertex_staging.data();
+               idata = index_staging.data();
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, vertexId);
+            glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(flat_vertex_t),
+                         vdata, GL_STREAM_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexId);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned short),
+                         idata, GL_STREAM_DRAW);
+         }
+
+         void draw_range( int offset, int count ) const {
+            DEBUG_METHOD();
+            if (count <= 0) {
+               return;
+            }
+            glBindVertexArray(vao);
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT,
+                           reinterpret_cast<const void*>(static_cast<std::size_t>(offset) * sizeof(unsigned short)));
+            glBindVertexArray(0);
+         }
+
+         void drop() {
+            DEBUG_METHOD();
+            release_gl_objects(gl_object_set_t{ vao, indexId, vertexId });
+            vao = 0;
+            indexId = 0;
+            vertexId = 0;
+         }
+      };
+
+      flat_batch_t *owner = nullptr;
+   public:
+      GL gl;
+      bool shared = false;
+      std::vector<flat_vertex_t> vertices;
+      std::vector<unsigned short> indices;
+      std::vector<glm::mat4> transform_slots;
+      int transforms = 0;
+
+      int add_transform(const glm::mat4 &m) {
+         if (!transform_slots.empty() && m == transform_slots.back()) {
+            return static_cast<int>(transform_slots.size()) - 1;
+         }
+         int idx = static_cast<int>(transform_slots.size());
+         transform_slots.push_back(m);
+         transforms = static_cast<int>(transform_slots.size());
+         return idx;
+      }
+
+      flat_VAO_t(flat_batch_t *_owner, bool _shared) noexcept;
+
+      flat_VAO_t(const flat_VAO_t& x) noexcept = delete;
+      flat_VAO_t(flat_VAO_t&& x) noexcept = delete;
+      flat_VAO_t& operator=(const flat_VAO_t&) noexcept = delete;
+      flat_VAO_t& operator=(flat_VAO_t&& other) noexcept = delete;
+
+      void debugPrint() const;
+      ~flat_VAO_t();
+   };
+
    static std::vector<range_t> sort_and_merge(std::vector<range_t> ranges) {
       if (ranges.empty())
          return {};
@@ -617,6 +761,16 @@ namespace gl {
                                uses_textures, uses_circles });
    }
 
+   void frame_t::add_sub_batch(flat_batch_t_ptr b, int vao, int index, int index_count,
+                               const glm::mat4 &transform, gl::texture_t_ptr texture,
+                               scene_t sc, const shader_t &sh,
+                               bool uses_textures, bool uses_circles) {
+      sub_batch_geometries.emplace_back(
+         sub_batch_geometry_t{ b, vao, index, index_count, transform,
+                               std::move(texture), sc, sh,
+                               uses_textures, uses_circles });
+   }
+
    void frame_t::clear() {
       c = false;
       geometries.clear();
@@ -632,6 +786,8 @@ namespace gl {
       for (auto &g : geometries) {
          if (auto *b = dynamic_cast<batch_t *>(g.drawable.get())) {
             b->reload();
+         } else if (auto *fb = dynamic_cast<flat_batch_t *>(g.drawable.get())) {
+            fb->reload();
          }
       }
 
@@ -662,6 +818,13 @@ namespace gl {
          // scene setup whenever the shader or batch changes, which covers every
          // case where the scene could differ (the caller passes the same scene
          // object for all sub-batches of a given PGraphicsImpl).
+         // The sub-batch path's prepare()/draw_sub_batch() assume the
+         // framebuffer is already bound (see batch_t::prepare). The geometries
+         // loop above binds it per-drawable, but a frame may contain only
+         // sub-batches, so bind it here before the sub-batch loop.
+         if (!sub_geo.empty()) {
+            fb.bind();
+         }
          const shader_t *last_shader = nullptr;
          drawable_t *last_drawable = nullptr;
          for (auto &g : sub_geo) {
@@ -682,6 +845,8 @@ namespace gl {
       for (const auto &g : geometries) {
          if (auto *b = dynamic_cast<batch_t *>(g.drawable.get())) {
             draw_calls += static_cast<int>(b->size());
+         } else if (auto *fb = dynamic_cast<flat_batch_t *>(g.drawable.get())) {
+            draw_calls += static_cast<int>(fb->size());
          } else {
             draw_calls += 1;
          }
@@ -1107,6 +1272,314 @@ namespace gl {
    void batch_t::clear() {
       vaos.clear();
       needs_full_upload_ = true;
+   }
+
+   // ---------------------------------------------------------------------
+   // flat_batch_t: unlit, untextured geometry (position + color + mindex).
+   // ---------------------------------------------------------------------
+
+   flat_batch_t::flat_batch_t() noexcept = default;
+
+   flat_batch_t::~flat_batch_t() {
+   }
+
+   void flat_batch_t::setup( const shader_t &shader ) {
+      Position = shader.get_attribute("position");
+      Color = shader.get_attribute("color");
+      MIndex = shader.get_attribute("mindex");
+      Mmatrix = shader.get_uniform("Mmatrix");
+   }
+
+   void flat_batch_t::reload() {
+      if (!vertices_to_reload.empty()) {
+         auto merged = sort_and_merge(std::move(vertices_to_reload));
+         vertices_to_reload.clear();
+         renderThread.enqueue( [ merged = std::move(merged),
+                                 batch = shared_from_this() ]
+            {
+               for (const auto& r : merged) {
+                  auto &it = batch->vaos[r.vao];
+                  it->gl.load_vertex_range(it->vertices, r.start, r.size);
+               }
+            });
+      }
+   }
+
+   void flat_batch_t::reserve( int count, bool shared ) {
+      const int MaxTransformsPerBatch = 16;
+
+      bool full = false;
+      if ( vaos.size() != 0 ) {
+         const flat_VAO_t &v = *vaos.back();
+         if (v.vertices.size() + count > 65536) {
+            full = true;
+         } else if (shared) {
+            if (v.transform_slots.size() >= MaxTransformsPerBatch) full = true;
+         } else {
+            if (v.transforms >= MaxTransformsPerBatch) full = true;
+         }
+      }
+
+      if ( vaos.size() == 0 || vaos.back()->shared != shared || full ) {
+         vaos.emplace_back(std::make_unique<flat_VAO_t>(this, shared));
+      }
+   }
+
+   void flat_batch_t::sub_batch_t::drop() {
+      (*_indices).erase( (*_indices).end() - index_count, (*_indices).end());
+      (*_vertices).erase( (*_vertices).end() - vertex_count, (*_vertices).end());
+      auto &cvao = *batch->vaos[vao];
+      if (!shared_) {
+         cvao.transforms--;
+      }
+      index_count = 0;
+      vertex_count = 0;
+      reservation = 0;
+   }
+
+   flat_batch_t::sub_batch_t::sub_batch_t(flat_batch_t_ptr batch_, int reservation_,
+                                          const glm::mat4 &transform)
+      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
+        shared_(true) {
+
+      batch->reserve(reservation, true);
+
+      trID = batch->vaos.back()->add_transform(transform);
+      vao = (int)batch->vaos.size() - 1;
+
+      auto &cvao = *batch->vaos.back();
+      vertex = (int)cvao.vertices.size();
+      index = (int)cvao.indices.size();
+      _vertices = &(cvao.vertices);
+      _indices = &(cvao.indices);
+   }
+
+   flat_batch_t::sub_batch_t::sub_batch_t(flat_batch_t_ptr batch_, int reservation_)
+      : batch(batch_), reservation( reservation_ ), vertex_count(0), index_count(0),
+        shared_(false) {
+
+      batch->reserve(reservation, false);
+
+      batch->vaos.back()->transforms++;
+      trID = batch->vaos.back()->transforms - 1;
+      vao = (int)batch->vaos.size() - 1;
+
+      auto &cvao = *batch->vaos.back();
+      vertex = (int)cvao.vertices.size();
+      index = (int)cvao.indices.size();
+      _vertices = &(cvao.vertices);
+      _indices = &(cvao.indices);
+   }
+
+   void flat_batch_t::sub_batch_t::upload() const {
+      renderThread.enqueue( [self = *this, batch = batch ] {
+         auto &it = batch->vaos[ self.vao ];
+         it->gl.load_vertex_range(it->vertices, self.vertex, self.getVertexCount());
+         it->gl.load_index_range(it->indices, self.index, self.getIndexCount());
+      } );
+   }
+
+   void flat_batch_t::sub_batch_t::debugPrint() const {
+       fmt::print(stderr,"flat sub_batch_t: vao={} vertex={} index={} vertex_count={} index_count={} "
+                 "trID={} reservation={} shared={}\n",
+                 vao, vertex, index, vertex_count, index_count,
+                 trID, reservation, shared_);
+   }
+
+   int flat_batch_t::sub_batch_t::draw( framebuffer_t &fb, const glm::mat4 &transform,
+                                        gl::texture_t_ptr textures,
+                                        scene_t scene, const shader_t &shader,
+                                        bool uses_textures, bool uses_circles ) {
+      // The flat path has no textures or circles.
+      assert(textures == texture_t::blank());
+      assert(!uses_textures);
+      assert(!uses_circles);
+      (void)textures;
+      (void)uses_textures;
+      (void)uses_circles;
+
+      fb.bind();
+      shader.bind();
+
+      scene.setup( shader );
+      batch->setup( shader );
+
+      shader.set_uniforms();
+      scene.set();
+      batch->bind( vao );
+      batch->drawVAO( vao, index, index_count, transform );
+      return 1;
+   }
+
+   void flat_VAO_t::debugPrint() const {
+      fmt::print("Vertices: {}\n", vertices.size() );
+      for ( int i = 0; i < vertices.size(); ++i ) {
+         fmt::print("{:3}: P{} C{} M{}\n", i, vertices[i].position, vertices[i].fill, vertices[i].mindex);
+      }
+      fmt::print("Triangles: {}\n", indices.size() );
+      for ( int i = 0; i < indices.size(); i+=3 ) {
+         fmt::print("{},{},{} ", indices[i], indices[i+1], indices[i+2]);
+      }
+   }
+
+   void flat_batch_t::drawVAO(int vao_index, int index_offset, int index_count,
+                              const glm::mat4 &transform) {
+      auto &vao = vaos[vao_index];
+
+      if (vao->indices.empty() || index_count <= 0) {
+         return;
+      }
+
+      std::array<glm::mat4, 16> local_transforms;
+      local_transforms.fill(transform);
+
+      Mmatrix.set( local_transforms );
+
+      vao->gl.draw_range( index_offset, index_count );
+   }
+
+   void flat_batch_t::prepare(framebuffer_t & /*fb*/, scene_t &scene, const shader_t &shader) {
+      shader.bind();
+      shader.set_uniforms();
+
+      scene.setup( shader );
+      scene.set();
+
+      flat_batch_t::setup( shader );
+   }
+
+   void flat_batch_t::draw_sub_batch(int vao, int index, int index_count,
+                                     const glm::mat4 &transform,
+                                     gl::texture_t_ptr texture,
+                                     bool uses_textures, bool uses_circles) {
+      // The flat path has no textures or circles.
+      assert(texture == texture_t::blank());
+      assert(!uses_textures);
+      assert(!uses_circles);
+      (void)texture;
+      (void)uses_textures;
+      (void)uses_circles;
+
+      bind( vao );
+      drawVAO( vao, index, index_count, transform );
+   }
+
+   void flat_batch_t::render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                             const std::vector<glm::mat4> &transforms,
+                             int /*viewport_w*/, int /*viewport_h*/) {
+      fb.bind();
+      shader.bind();
+
+      scene.setup( shader );
+      flat_batch_t::setup( shader );
+
+      shader.set_uniforms();
+      scene.set();
+      bind();
+      _load();
+      draw( transforms );
+   }
+
+   void flat_batch_t::draw(const std::vector<glm::mat4> &transforms) {
+      if (enable_debug) {
+         fmt::print("### FLAT GEOMETRY DUMP START ###\n");
+      }
+
+      std::size_t i = 0;
+      int z = 0;
+      int total_transforms = 0;
+      for (auto &vao : vaos) {
+         if (!vao->shared) {
+            total_transforms += vao->transforms;
+         }
+      }
+      if (total_transforms != transforms.size() && transforms.size() != 0) {
+         fmt::print(stderr, "Transform count doens't match {} {}\n",
+                    total_transforms, transforms.size());
+         abort();
+      }
+
+      for (auto &vao : vaos) {
+         if (enable_debug) {
+            fmt::print("\n### FLAT GEOMETRY DUMP VAO {} ###\n", z++);
+            vao->debugPrint();
+         }
+
+         std::span<const glm::mat4> local_transforms;
+         if (vao->shared) {
+            local_transforms = { vao->transform_slots.data(), vao->transform_slots.size() };
+         } else {
+            local_transforms = { transforms.data() + i, (size_t)vao->transforms };
+            i += vao->transforms;
+         }
+
+         if (vao->indices.empty()) {
+            continue;
+         }
+
+         Mmatrix.set( local_transforms );
+         vao->gl.draw_range(0, vao->indices.size());
+      }
+      if (enable_debug) {
+         fmt::print("\n### FLAT GEOMETRY DUMP END   ###\n");
+      }
+   }
+
+   size_t flat_batch_t::size() {
+      return vaos.size();
+   }
+
+   void flat_batch_t::bind(int vao) {
+      vaos[vao]->gl.bind_attributes( Position, Color, MIndex );
+   }
+
+   void flat_batch_t::bind() {
+      for (auto &vao : vaos) {
+         vao->gl.bind_attributes( Position, Color, MIndex );
+      }
+   }
+
+   void flat_batch_t::_load() {
+      if (!needs_full_upload_) {
+         return;
+      }
+      for (auto &vao : vaos) {
+         vao->gl.load(vao->vertices, vao->indices, transient_);
+      }
+      needs_full_upload_ = false;
+   }
+
+   void flat_batch_t::reload(const sub_batch_t &s) {
+      vertices_to_reload.push_back( s.getRange() );
+   }
+
+   void flat_batch_t::load() {
+      renderThread.enqueue( [self = shared_from_this() ] {
+         self->_load();
+      } );
+   }
+
+   void flat_batch_t::clear() {
+      vaos.clear();
+      needs_full_upload_ = true;
+   }
+
+   flat_VAO_t::flat_VAO_t(flat_batch_t *_owner, bool _shared) noexcept : owner(_owner), shared(_shared) {
+      DEBUG_METHOD();
+      vertices.reserve(65536);
+      indices.reserve(65536);
+      renderThread.enqueue( [gl = &gl] {
+          gl->init();
+      } );
+   }
+
+   flat_VAO_t::~flat_VAO_t() {
+      DEBUG_METHOD();
+      if (on_render_thread()) {
+         gl.drop();
+      } else {
+         renderThread.enqueue([gl = this->gl] () mutable { gl.drop(); });
+      }
    }
 
    // Instanced line shaders.

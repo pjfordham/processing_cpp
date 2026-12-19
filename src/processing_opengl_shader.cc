@@ -171,15 +171,8 @@ void main() {
       return R"glsl(
 #version 330 core
 layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in vec4 color;
-layout(location = 3) in vec2 texCoord;
-layout(location = 4) in int tunit;
-layout(location = 5) in int mindex;
-layout(location = 6) in vec4 ambient;
-layout(location = 7) in vec4 specular;
-layout(location = 8) in vec4 emissive;
-layout(location = 9) in float shininess;
+layout(location = 1) in vec4 color;
+layout(location = 2) in int mindex;
 
 uniform mat4 Mmatrix[16];
 uniform mat4 PVmatrix;

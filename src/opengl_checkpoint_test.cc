@@ -30,38 +30,8 @@
 #define TEST_TWO_PI  (2.0f * TEST_PI)
 #define TEST_HALF_PI (0.5f * TEST_PI)
 
-static const char *vertex_src = R"(
-#version 330 core
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in vec4 color;
-layout(location = 3) in vec2 texCoord;
-layout(location = 4) in int tunit;
-layout(location = 5) in int mindex;
-layout(location = 6) in vec4 ambient;
-layout(location = 7) in vec4 specular;
-layout(location = 8) in vec4 emissive;
-layout(location = 9) in float shininess;
-
-uniform mat4 Mmatrix[16];
-uniform mat4 PVmatrix;
-
-out vec4 vColor;
-
-void main() {
-   gl_Position = PVmatrix * Mmatrix[mindex] * vec4(position, 1.0);
-   vColor = color;
-}
-)";
-
-static const char *fragment_src = R"(
-#version 330 core
-in vec4 vColor;
-out vec4 fragColor;
-void main() {
-   fragColor = vColor;
-}
-)";
+static const char *vertex_src = gl::shader_t::flat_vertex_shader_source();
+static const char *fragment_src = gl::shader_t::flat_fragment_shader_source();
 
 static void key_callback(GLFWwindow *window, int key, int /*scancode*/,
                          int action, int /*mods*/) {

@@ -159,6 +159,25 @@ int main() {
       gl::shader_t shader(vertex_src, fragment_src);
       fmt::print(stderr, "Shader created, entering loop\n");
 
+      // Flat batch: same two triangles as the batch_t path, but using
+      // flat_vertex_t (position + color + mindex) and the flat shader. The
+      // flat shader has no lighting/textures, so the scene is flat-lit and
+      // the batch is drawn with a single transform per triangle.
+      auto flat_batch = std::make_shared<gl::flat_batch_t>();
+      gl::shader_t flat_shader(gl::shader_t::flat_vertex_shader_source(),
+                               gl::shader_t::flat_fragment_shader_source());
+      {
+         gl::flat_batch_t::sub_batch_t sub(flat_batch, 3);
+         for (int i = 0; i < 3; ++i) {
+            auto [p, c] = tri_vertex(i, TEST_HALF_PI);
+            sub.add_vertex(p, c);
+         }
+         sub.add_index(0);
+         sub.add_index(1);
+         sub.add_index(2);
+      }
+
+
       // Screen-space line batches. Rebuilt every frame so the lines rotate.
       // Standalone segments and connected polylines use separate batch types
       // and shaders so each path's logic is unambiguous.
@@ -241,6 +260,37 @@ int main() {
          transient_batch->set_uses_textures(false);
          transient_batch->set_uses_circles(false);
          frame.add(transient_batch, std::move(transient_transforms), scene, shader);
+
+         // Draw the flat batch's triangle with the flat shader. The flat
+         // batch has no textures/circles, so the scene is flat-lit. Place it
+         // above the other two so all three triangles are visible.
+         glm::mat4 flat_transform =
+            glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.5f, 0.0f)) *
+            glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 0, 1));
+         std::vector<glm::mat4> flat_transforms = { flat_transform };
+         frame.add(flat_batch, std::move(flat_transforms), scene, flat_shader);
+
+         // Second flat batch using the shared (transform-slot) sub_batch_t
+         // constructor. Rebuilt each frame so its baked-in transform rotates.
+         // This exercises the other flat_batch_t path: the transform is stored
+         // in the VAO's transform_slots and the vertices' mindex points at that
+         // slot, so the batch is drawn with an empty transform list.
+         auto flat_shared_batch = std::make_shared<gl::flat_batch_t>();
+         {
+            glm::mat4 shared_transform =
+               glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)) *
+               glm::rotate(glm::mat4(1.0f), -angle, glm::vec3(0, 0, 1));
+            gl::flat_batch_t::sub_batch_t sub(flat_shared_batch, 3, shared_transform);
+            for (int i = 0; i < 3; ++i) {
+               auto [p, c] = tri_vertex(i, TEST_HALF_PI);
+               sub.add_vertex(p, c);
+            }
+            sub.add_index(0);
+            sub.add_index(1);
+            sub.add_index(2);
+         }
+         std::vector<glm::mat4> flat_shared_transforms;
+         frame.add(flat_shared_batch, std::move(flat_shared_transforms), scene, flat_shader);
 
          frame.render(fb);
 

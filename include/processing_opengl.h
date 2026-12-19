@@ -63,6 +63,12 @@ namespace gl {
       float shininess;
    };
 
+   struct flat_vertex_t {
+      glm::vec3 position;
+      color_t fill;
+      int mindex;
+   };
+
    struct light_t {
       glm::vec4 position = { 0.0, 0.0, 0.0, 0.0 };
       glm::vec3 normal = { 0.0, 0.0, 0.0 };
@@ -115,8 +121,10 @@ namespace gl {
    };
 
    class VAO_t;
+   class flat_VAO_t;
    class framebuffer_t;
    class batch_t;
+   class flat_batch_t;
 
    // Identify the GL context (surface) that is currently current on the render
    // thread. The GL context is shared between surfaces, so pooled GL objects
@@ -137,6 +145,7 @@ namespace gl {
    void set_gpu_signature_override(const std::string &sig);
 
    typedef std::shared_ptr<batch_t> batch_t_ptr;
+   typedef std::shared_ptr<flat_batch_t> flat_batch_t_ptr;
 
    struct range_t {
       int vao, start, size;
@@ -446,6 +455,211 @@ namespace gl {
       bool sub_batch_uses_lights = false;
   };
 
+   class flat_batch_t : public std::enable_shared_from_this<flat_batch_t>, public drawable_t {
+      attribute_t Position;
+      attribute_t Color;
+      attribute_t MIndex;
+      uniform_t Mmatrix;
+      std::vector<std::unique_ptr<flat_VAO_t>> vaos;
+      std::vector<range_t> vertices_to_reload;
+      std::vector<range_t> indices_to_reload;
+      bool needs_full_upload_ = true;
+      // When true, the batch's vertex/index vectors will not be reused after
+      // the next full upload, so _load() may move them into the staging
+      // buffers instead of copying. Set for transient batches that are
+      // destroyed at the end of the frame.
+      bool transient_ = false;
+
+   public:
+      flat_batch_t() noexcept;
+
+      flat_batch_t(const flat_batch_t& x) noexcept = delete;
+      flat_batch_t& operator=(const flat_batch_t&) = delete;
+
+      flat_batch_t(flat_batch_t&& x) noexcept = delete;
+      flat_batch_t& operator=(flat_batch_t&& other) noexcept = delete;
+
+      ~flat_batch_t();
+
+      class sub_batch_t {
+         int vao;
+         int vertex;
+         int index;
+         int vertex_count;
+         int index_count;
+         std::vector<flat_vertex_t> *_vertices;
+         std::vector<unsigned short> *_indices;
+         int trID;
+         int reservation;
+         // Hold a shared_ptr so the owning batch stays alive as long as any
+         // sub-batch references it. Sub-batches can outlive the transient
+         // batch they were created against (e.g. when a group is drawn via
+         // drawSubBatches), so a raw reference would dangle.
+         flat_batch_t_ptr batch;
+         // Captured at construction time so drop() doesn't have to re-derive
+         // which path this sub-batch belongs to.
+         bool shared_ = false;
+
+         public:
+         sub_batch_t(flat_batch_t_ptr batch, int reservation);
+          sub_batch_t(flat_batch_t_ptr batch, int reservation, const glm::mat4 &transform);
+         ~sub_batch_t() {
+            if (reservation != vertex_count) {
+               fmt::print("Reservation {} and vertext_count was {}\n", reservation, vertex_count);
+            }
+         }
+
+         range_t getRange() const {
+            return { vao, vertex, vertex_count };
+         }
+
+         void upload() const ;
+
+         void reload() {
+            batch->reload(*this);
+         }
+
+         int getVAO() const {
+            return vao;
+         }
+
+         // The owning batch. Needed by the frame_t sub-batch draw path, which
+         // accumulates draws and issues them later on the render thread.
+         flat_batch_t_ptr getBatch() const {
+            return batch;
+         }
+
+         // Offset (in elements) of this sub-batch's indices within the owning
+         // VAO's index buffer.
+         int getIndexOffset() const {
+            return index;
+         }
+
+         int getVertexCount() const {
+            return vertex_count;
+         }
+
+         int getIndexCount() const {
+            return index_count;
+         }
+
+         flat_vertex_t &verticesByIndex(int i) {
+            return (*_vertices)[ (*_indices)[index + i] ];
+         }
+
+         const flat_vertex_t &verticesByIndex(int i) const {
+            return (*_vertices)[ (*_indices)[index + i] ];
+         }
+
+         flat_vertex_t &vertices(int i) {
+            return (*_vertices)[ vertex + i ];
+         }
+
+         const flat_vertex_t &vertices(int i) const {
+            return (*_vertices)[ vertex + i ];
+         }
+
+         const flat_vertex_t *vertices_data() const {
+            return (*_vertices).data() + vertex;
+         }
+
+         const unsigned short *indices_data() const {
+            return (*_indices).data() + index;
+         }
+
+         void update_stroke_vertex( int i, const glm::vec3 &position, const color_t &fill ) {
+            return update_vertex(i, position,   fill);
+         }
+
+         int add_stroke_vertex( const glm::vec3 &position, const color_t &fill ) {
+            return add_vertex(position, fill);
+         }
+
+         void update_vertex( int i,
+                             const glm::vec3 &position,
+                             const color_t &fill) {
+            vertices(i) = { position, fill,  trID };
+         }
+
+         int add_vertex( const glm::vec3 &position,
+                         const color_t &fill ) {
+            (*_vertices).emplace_back( position, fill, trID);
+            return vertex_count++;
+         }
+
+         unsigned short indices(int i) {
+            return (*_indices)[ index + i ] - vertex;
+         }
+
+         void add_index(int i) {
+            (*_indices).push_back( vertex + i );
+            index_count++;
+         }
+
+         void drop();
+
+         // Print the state of this sub-batch for debugging.
+         void debugPrint() const;
+
+         // Draw just this sub-batch using the supplied transform/texture slot
+         // lists. The lists must be the full accumulated set for the owning
+         // batch, since the sub-batch's vertices reference slot indices
+         // assigned during the group flatten. Binds the framebuffer, shader,
+         // scene and owning batch, then issues a single draw call for this
+         // sub-batch's VAO. Returns the number of draw calls dispatched to the
+         // render thread (always 1).
+         int draw( framebuffer_t &fb, const glm::mat4 &transform,
+                   gl::texture_t_ptr textures,
+                   scene_t scene, const shader_t &shader,
+                   bool uses_textures, bool uses_circles );
+      };
+
+      void setup( const shader_t &shader );
+      size_t size();
+      // Mark this batch as transient (destroyed after the current frame), so
+      // the next full upload can move rather than copy the source buffers.
+      void set_transient(bool t) { transient_ = t; }
+      bool is_transient() const { return transient_; }
+      void _load();
+      void load();
+      void reload();
+      void reload(const sub_batch_t &s);
+      void bind();
+      void bind(int vao);
+      void draw( const std::vector<glm::mat4> &transforms);
+      // Draw a single VAO's index range [index_offset, index_offset+index_count)
+      // with the supplied transforms/textures. Used by the single-sub-batch
+      // render path so we only draw the geometry belonging to that sub-batch.
+      void drawVAO( int vao, int index_offset, int index_count, const glm::mat4 &transform);
+      void clear();
+
+      void reserve(int count, bool shared);
+
+      // drawable_t: run the full per-batch setup/bind/load/draw sequence in the
+      // same order frame_t::render used to do inline. The transform list is the
+      // flat list of transforms for the legacy VAOs; shared VAOs use their own
+      // slots. Textures are taken from the batch's own texture slots (shared)
+      // or the flat list supplied via set_textures() (legacy).
+      void render(framebuffer_t &fb, scene_t &scene, const shader_t &shader,
+                  const std::vector<glm::mat4> &transforms,
+                  int viewport_w, int viewport_h) override;
+
+      // drawable_t: hoistable setup for the sub-batch path. Runs the same
+      // shader/scene/batch setup that frame_t::render used to hoist inline,
+      // and records whether the scene has lights so draw_sub_batch() can pass
+      // it to drawVAO(). The framebuffer is already bound by the caller.
+      void prepare(framebuffer_t &fb, scene_t &scene, const shader_t &shader) override;
+
+      // drawable_t: draw one VAO's index range with a single transform and
+      // texture. Binds the VAO and calls drawVAO(). The flat path has no
+      // textures or circles, so the texture must be blank and both flags must
+      // be false.
+      void draw_sub_batch(int vao, int index, int index_count,
+                          const glm::mat4 &transform,
+                          gl::texture_t_ptr texture,
+                          bool uses_textures, bool uses_circles) override;
+
+  };
 
     // Per-point data for the polyline path. Points are stored once per polyline
     // as [pad, p0, p1, ..., pn-1, pad] (front pad == p0, back pad == pn-1), and
@@ -754,6 +968,10 @@ namespace gl {
       // the caller must supply the full accumulated transform/texture lists
       // for the owning batch.
       void add_sub_batch(batch_t_ptr b, int vao, int index, int index_count,
+                         const glm::mat4 &transform, gl::texture_t_ptr texture,
+                         scene_t sc, const shader_t &sh,
+                         bool uses_textures, bool uses_circles);
+      void add_sub_batch(flat_batch_t_ptr b, int vao, int index, int index_count,
                          const glm::mat4 &transform, gl::texture_t_ptr texture,
                          scene_t sc, const shader_t &sh,
                          bool uses_textures, bool uses_circles);

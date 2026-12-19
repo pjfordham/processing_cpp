@@ -375,6 +375,28 @@ target_link_libraries(opengl_checkpoint_test PRIVATE
   fmt::fmt
 )
 
+# Standalone smoke test for the sub-batch draw path (frame_t::add_sub_batch ->
+# prepare -> draw_sub_batch) for both batch_t and flat_batch_t. Same link set
+# as opengl_test.
+add_executable(opengl_sub_batch_test
+  src/opengl_sub_batch_test.cc
+  src/processing_opengl.cc
+  src/processing_opengl_shader.cc
+  src/processing_opengl_texture.cc
+  src/processing_opengl_framebuffer.cc
+  external/glad/src/glad.c
+)
+target_include_directories(opengl_sub_batch_test PRIVATE
+  include
+  external/glad/include
+  ${threadpool_SOURCE_DIR}
+)
+target_link_libraries(opengl_sub_batch_test PRIVATE
+  glfw
+  glm::glm
+  fmt::fmt
+)
+
 # Add all the examples targets
 file(GLOB_RECURSE files_to_process CONFIGURE_DEPENDS "./examples/*.cc")
 foreach(file_path ${files_to_process})
