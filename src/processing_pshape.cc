@@ -548,31 +548,6 @@ public:
       normal( PVector{x,y,z} );
    }
 
-   void vertex(float x, float y, float z) {
-      DEBUG_METHOD();
-      vertex({x, y, z}, {0.0f,0.0f});
-   }
-
-   void vertex(float x, float y) {
-      DEBUG_METHOD();
-      vertex({x, y, 0}, {0.0f,0.0f});
-   }
-
-   void vertex(PVector p) {
-      DEBUG_METHOD();
-      vertex(p, {0.0f,0.0f});
-   }
-
-   void vertex(float x, float y, float z, float u, float v) {
-      DEBUG_METHOD();
-      vertex({x, y, z}, {u, v});
-   }
-
-   void vertex(float x, float y, float u, float v) {
-      DEBUG_METHOD();
-      vertex({x, y, 0.0f}, { u , v });
-   }
-
    void vertex(PVector p, PVector2 t) {
       DEBUG_METHOD();
       if ( this->immediateMode ) {
@@ -631,7 +606,7 @@ public:
          // Compute the Bezier curve points
          float x = bezierPointCubic( x1, x2, x3, x4, t );
          float y = bezierPointCubic( y1, y2, y3, y4, t );
-         vertex(x, y);
+         vertex({x, y, 0.0f}, {0.0f, 0.0f});
       }
    }
 
@@ -646,7 +621,7 @@ public:
           // Compute the Bezier curve points
           float x = bezierPointQuadratic( anchor1_x, control.x, anchor2.x, t );
           float y = bezierPointQuadratic( anchor1_y, control.y, anchor2.y, t );
-          vertex(x, y);
+          vertex({x, y, 0.0f}, {0.0f, 0.0f});
       }
    }
 
@@ -715,7 +690,7 @@ public:
                   xt3 * t3 + xt2 * t2 + xt1 * t1 + xt0,
                   yt3 * t3 + yt2 * t2 + yt1 * t1 + yt0,
                   zt3 * t3 + zt2 * t2 + zt1 * t1 + zt0
-               });
+               }, {0.0f, 0.0f});
             // Use add differential in discrete steps
             // vertex(pos);
             // pos += vel;
@@ -2593,32 +2568,32 @@ void PShape::normal(float x, float y, float z){
 
 
 void PShape::vertex(float x, float y, float z){
-   return impl->vertex(x,y,z);
+   return impl->vertex({x, y, z}, {0.0f, 0.0f});
 }
 
 
 void PShape::vertex(float x, float y){
-   return impl->vertex(x,y);
+   return impl->vertex({x, y, 0.0f}, {0.0f, 0.0f});
 }
 
 
 void PShape::vertex(PVector p){
-   return impl->vertex(p);
+   return impl->vertex(p, {0.0f, 0.0f});
 }
 
 
 void PShape::vertex(float x, float y, float z, float u, float v){
-   return impl->vertex(x,y,z,u,v);
+   return impl->vertex({x, y, z}, {u, v});
 }
 
 
 void PShape::vertex(float x, float y, float u, float v){
-   return impl->vertex(x,y,u,v);
+   return impl->vertex({x, y, 0.0f}, {u, v});
 }
 
 
 void PShape::vertex(PVector p, PVector2 t){
-   return impl->vertex(p,t);
+   return impl->vertex(p, t);
 }
 
 
