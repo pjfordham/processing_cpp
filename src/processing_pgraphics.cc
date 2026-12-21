@@ -906,16 +906,19 @@ public:
    }
 
    void shape(PShape &pshape) {
-      // If shape has a parent refuse to draw it!
       flat_style_t style = _shape.getStyle().resolve_style( default_style );
-      gl::batch_t_ptr local = pshape.getCompiledBatch( style );
-      PMatrix t;
       if (pshape == _shape) {
-         t = t;
-      } else {
-         t = _shape.getShapeMatrix();
+         // Just proceed down the batched draw path if
+         // this is the global shape.
+         pshape.flatten_without_subbatches(batch, style, PMatrix(), batch_uses_textures,
+                                           batch_uses_circles);
+         pixels_current = false;
+         return;
       }
-      if (local) {
+
+      PMatrix t = _shape.getShapeMatrix();
+
+      if (auto local = pshape.getCompiledBatch( style )) {
          flush();
          std::vector<glm::mat4> m;
          std::vector<gl::texture_t_ptr> textures;

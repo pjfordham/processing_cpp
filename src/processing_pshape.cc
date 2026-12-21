@@ -43,7 +43,8 @@ template <> struct fmt::formatter<PShapeImpl>;
 class PShapeImpl {
    friend struct fmt::formatter<PShapeImpl>;
    friend struct std::hash<PShapeImpl>;
-
+   friend void PShape::optimize();
+ 
 public:
    bool enable_debug = false;
    bool should_compile = false;
@@ -2382,7 +2383,9 @@ void PShape::optimize() {
    auto &handles = shapeHandles();
    for (const auto &i : handles) {
       if (auto p = i.lock()) {
-         if (p->getChildCount() > 0) {
+         // Compile any shape that doesn't have a parent. That should be
+         // any lone shapes and the top level of any shape groups.
+         if (p->parent.expired()) {
             p->should_compile = true;
          }
       }
