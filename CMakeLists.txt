@@ -354,6 +354,27 @@ target_link_libraries(opengl_test PRIVATE
   fmt::fmt
 )
 
+# Standalone test for gl::batch_t::checkpoint() and gl::batch_t::rollback().
+# Same link set as opengl_test.
+add_executable(opengl_checkpoint_test
+  src/opengl_checkpoint_test.cc
+  src/processing_opengl.cc
+  src/processing_opengl_shader.cc
+  src/processing_opengl_texture.cc
+  src/processing_opengl_framebuffer.cc
+  external/glad/src/glad.c
+)
+target_include_directories(opengl_checkpoint_test PRIVATE
+  include
+  external/glad/include
+  ${threadpool_SOURCE_DIR}
+)
+target_link_libraries(opengl_checkpoint_test PRIVATE
+  glfw
+  glm::glm
+  fmt::fmt
+)
+
 # Add all the examples targets
 file(GLOB_RECURSE files_to_process CONFIGURE_DEPENDS "./examples/*.cc")
 foreach(file_path ${files_to_process})

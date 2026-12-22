@@ -342,6 +342,35 @@ namespace gl {
 
       void reserve(int count, bool circle, bool shared);
 
+      // A snapshot of the batch's mutable geometry state, used to discard
+      // everything emitted since the checkpoint. Captures, per VAO, the
+      // vertex/index buffer sizes and the transform/texture slot counts, plus
+      // the number of VAOs so rollback can pop VAOs created after the
+      // checkpoint.
+      struct checkpoint_t {
+         struct vao_state_t {
+            int vertices;
+            int indices;
+            int transform_slots;
+            int texture_slots;
+            int transforms;
+            int textures;
+         };
+         std::size_t vao_count = 0;
+         std::vector<vao_state_t> vaos;
+      };
+
+      // Capture the current geometry state. Pair with rollback() to discard
+      // everything emitted since this point.
+      checkpoint_t checkpoint() const;
+
+      // Discard all geometry emitted since `token` was captured: truncate each
+      // VAO's vertex/index buffers back to the recorded sizes, restore the
+      // transform/texture slot counts, and pop any VAOs created after the
+      // checkpoint. Any sub_batch_t created since the checkpoint is
+      // invalidated and must not be used afterwards.
+      void rollback(const checkpoint_t &token);
+
   };
 
    // A single vertex of a screen-space expanded polyline. Each polyline point

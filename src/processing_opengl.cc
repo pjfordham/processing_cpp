@@ -776,6 +776,46 @@ namespace gl {
       }
    }
 
+   batch_t::checkpoint_t batch_t::checkpoint() const {
+      checkpoint_t cp;
+      cp.vao_count = vaos.size();
+      cp.vaos.reserve(vaos.size());
+      for (const auto &v : vaos) {
+         cp.vaos.push_back({
+            static_cast<int>(v->vertices.size()),
+            static_cast<int>(v->indices.size()),
+            static_cast<int>(v->transform_slots.size()),
+            static_cast<int>(v->texture_slots.size()),
+            v->transforms,
+            v->textures,
+         });
+      }
+      return cp;
+   }
+
+   void batch_t::rollback(const checkpoint_t &token) {
+      // Pop any VAOs created after the checkpoint. Their GL objects are
+      // released by the VAO_t destructor.
+      while (vaos.size() > token.vao_count) {
+         vaos.pop_back();
+      }
+      // Truncate each surviving VAO back to its recorded sizes and restore the
+      // slot counts. The slot lists are truncated too so the next add_transform
+      // / add_texture reuses the freed slots.
+      for (std::size_t i = 0; i < vaos.size() && i < token.vaos.size(); ++i) {
+         auto &v = *vaos[i];
+         const auto &s = token.vaos[i];
+         v.vertices.resize(s.vertices);
+         v.indices.resize(s.indices);
+         v.transform_slots.resize(s.transform_slots);
+         v.texture_slots.resize(s.texture_slots);
+         v.transforms = s.transforms;
+         v.textures = s.textures;
+      }
+      // The truncated geometry must be re-uploaded on the next load.
+      needs_full_upload_ = true;
+   }
+
    void batch_t::sub_batch_t::drop() {
       (*_indices).erase( (*_indices).end() - index_count, (*_indices).end());
       (*_vertices).erase( (*_vertices).end() - vertex_count, (*_vertices).end());
